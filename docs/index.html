@@ -548,6 +548,27 @@ function withForms(html) {
   const s = formScript();
   return /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, s + "</body>") : html + s;
 }
+// GitHub needs a minute or two to put a page online. Track it so we only hand out the link once it works.
+const goingLive = new Map();
+async function waitUntilLive(p, onTick) {
+  const since = goingLive.get(p.id); if (!since) return true;
+  const repo = SITE_PREFIX + p.slug, o = await ghOwner();
+  while (Date.now() - since < 5 * 60 * 1000) {
+    try {
+      const b = await gh("GET", `/repos/${o}/${repo}/pages/builds/latest`);
+      if (b && Date.parse(b.created_at) >= since - 15000) {
+        if (b.status === "built") { await new Promise((r) => setTimeout(r, 4000)); goingLive.delete(p.id); return true; }
+        if (b.status === "errored") break;
+      }
+    } catch (e) {
+      // Token can't read build status: fall back to waiting the usual time.
+      if (e.status === 403) { const left = since + 100000 - Date.now(); while (Date.now() < since + 100000) { onTick?.(Math.round((Date.now() - since) / 1000)); await new Promise((r) => setTimeout(r, 2000)); } goingLive.delete(p.id); return left >= -1e9; }
+    }
+    onTick?.(Math.round((Date.now() - since) / 1000));
+    await new Promise((r) => setTimeout(r, 4000));
+  }
+  goingLive.delete(p.id); return false;
+}
 async function publish(p, n) {
   const o = await ghOwner();
   const repo = SITE_PREFIX + p.slug;
@@ -560,6 +581,7 @@ async function publish(p, n) {
   catch (e) { if (e.status !== 409) throw e; }
   try { await gh("PUT", `/repos/${o}/${repo}/pages`, { cname: p.domain || null, source: { branch: "main", path: "/" } }); } catch { /* ok */ }
   p.publishedVersion = n;
+  goingLive.set(p.id, Date.now());
   p.pagesUrl = p.domain ? `https://${p.domain}/` : `https://${o.toLowerCase()}.github.io/${repo}/`;
   await saveProject(p);
 }
@@ -752,8 +774,9 @@ async function viewEditor(id) {
     } else if (tab === "publish") {
       const o = (OWNER || "your-username").toLowerCase();
       pane.innerHTML = `<div class="card">${p.publishedVersion
-          ? `<b style="color:var(--ok)">● Live</b>, showing v${p.publishedVersion}<br><a target="_blank" href="${esc(p.pagesUrl)}">${esc(p.pagesUrl)}</a>
-             <p class="muted" style="font-size:13px">Free hosting on GitHub Pages. A new site can take 1–2 minutes to appear the first time.</p>
+          ? `<div id="liveState">${goingLive.has(p.id) ? `<b style="color:var(--warn,#f5a524)"><span class="spinner"></span> Getting the link ready…</b> <span class="muted" id="liveSecs"></span><p class="muted" style="font-size:13px">GitHub is putting v${p.publishedVersion} online. This takes about 1–2 minutes. Wait for the green ✅ before sending the link, or it may show a 404 page.</p>` : `<b style="color:var(--ok)">✅ Live</b>, showing v${p.publishedVersion}. Ready to send to your client.`}</div>
+             <a target="_blank" href="${esc(p.pagesUrl)}">${esc(p.pagesUrl)}</a>
+             <p class="muted" style="font-size:13px">Free hosting on GitHub Pages.</p>
              <div class="row"><button class="small" id="copyBtn">Copy link</button>${navigator.share ? `<button class="small" id="shareBtn">Share…</button>` : ""}<button class="small danger" id="unpubBtn">Unpublish</button></div>`
           : `<b>Not published yet.</b><p class="muted" style="margin-bottom:0">Tap <b>Publish</b> at the top to put the version you're viewing online, then send the link to your client.</p>`}</div>
         <div class="card"><b>Client's own domain</b> <span class="muted">(optional, e.g. after they approve)</span>
@@ -763,6 +786,11 @@ async function viewEditor(id) {
           • <code>@</code>: A records <code>185.199.108.153</code>, <code>185.199.109.153</code>, <code>185.199.110.153</code>, <code>185.199.111.153</code><br>
           HTTPS is set up automatically by GitHub (can take up to an hour).</p></div>
         ${cfg.get("lead_email") ? `<p class="muted" style="font-size:13px">Contact forms email leads to ${esc(cfg.get("lead_email"))}.</p>` : `<p class="muted" style="font-size:13px">Tip: add your email in <a href="#/settings">Settings</a> so contact forms on client sites send you the messages.</p>`}`;
+      if (goingLive.has(p.id)) waitUntilLive(p, (sec) => { const e = $("#liveSecs"); if (e) e.textContent = sec + "s"; }).then((ok) => {
+        if (tab !== "publish" || !$("#liveState")) return;
+        if (ok) { toast("✅ The link is live. You can send it now."); renderPane(); }
+        else $("#liveState").innerHTML = `<b>⚠️ GitHub is slow today.</b><p class="muted" style="font-size:13px">Open the link in a few minutes to check before sending it.</p>`;
+      });
       const c = $("#copyBtn"); if (c) c.onclick = () => { navigator.clipboard.writeText(p.pagesUrl); toast("Link copied"); };
       const s = $("#shareBtn"); if (s) s.onclick = () => navigator.share({ title: p.name, url: p.pagesUrl }).catch(() => {});
       const u = $("#unpubBtn"); if (u) u.onclick = async () => { if (!confirm("Take this site offline?")) return; try { await unpublish(p); toast("Unpublished"); renderPane(); renderTop(); } catch (e) { toast(e.message); } };
@@ -831,7 +859,7 @@ async function viewEditor(id) {
 
   $("#pubBtn").onclick = async () => {
     const btn = $("#pubBtn"); btn.disabled = true; btn.textContent = "Publishing…";
-    try { await publish(p, viewing); toast("Live! Opening the Publish tab…"); app.querySelector('[data-t="publish"]').click(); }
+    try { await publish(p, viewing); toast("Published! Getting the link ready…"); app.querySelector('[data-t="publish"]').click(); }
     catch (e) { alert(e.message); }
     finally { renderTop(); }
   };
