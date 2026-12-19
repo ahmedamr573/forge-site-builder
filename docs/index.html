@@ -346,6 +346,27 @@ function imageToB64(file, max = 1600) {
     img.src = URL.createObjectURL(file);
   });
 }
+// Pull the real key out of whatever was pasted (extra spaces, quotes, a whole curl command…).
+function cleanKey(v) {
+  v = String(v || "").replace(/[\u200B-\u200D\uFEFF\u00A0]/g, " ");
+  const m = v.match(/AIza[0-9A-Za-z_\-]{30,}|AQ\.[0-9A-Za-z_\-.]{20,}/);
+  return m ? m[0] : v.replace(/\s|["'`]/g, "");
+}
+function cleanToken(v) {
+  v = String(v || "").replace(/[\u200B-\u200D\uFEFF\u00A0]/g, " ");
+  const m = v.match(/github_pat_[0-9A-Za-z_]{20,}|gh[pousr]_[0-9A-Za-z]{20,}/);
+  return m ? m[0] : v.replace(/\s|["'`]/g, "");
+}
+// Returns "" if the key works, otherwise a plain-language problem.
+async function checkGeminiKey() {
+  try {
+    const r = await fetch(`${API_GEMINI}/v1beta/models?pageSize=1`, { headers: { "x-goog-api-key": cfg.get("gemini_key") }, signal: AbortSignal.timeout(20000) });
+    if (r.ok || r.status === 429 || r.status === 503) return "";
+    const t = await r.text();
+    if (r.status === 400 || r.status === 401 || r.status === 403) return `Gemini says this key isn't valid${/expired/i.test(t) ? " (it has expired)" : ""}. Open aistudio.google.com/apikey, tap the copy button next to your key, and paste it here again.`;
+    return "";
+  } catch { return ""; } // network hiccup: don't block saving
+}
 async function geminiOnce(parts, opts = {}, onWait) {
   // Free Gemini is often "busy" (503) for a few seconds: retry quietly before giving up.
   for (let i = 0; ; i++) {
@@ -366,8 +387,9 @@ async function geminiOnceRaw(parts, { tools, json } = {}) {
   }).catch((err) => { const e = new Error("Gemini is busy right now. Wait a minute and try again."); e.status = 503; throw e; });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const e = new Error(r.status === 429 ? "Gemini's free limit was reached. Wait a minute and try again." : r.status === 503 ? "Gemini is busy right now. Wait a minute and try again." : `Gemini error ${r.status}: ${data.error?.message || ""}`);
-    e.status = r.status; throw e;
+    const keyBad = [400, 401, 403].includes(r.status) && /API key|API_KEY|permission/i.test(JSON.stringify(data));
+    const e = new Error(keyBad ? "Your Gemini key isn't valid. Tap ⚙️ and paste it again." : r.status === 429 ? "Gemini's free limit was reached. Wait a minute and try again." : r.status === 503 ? "Gemini is busy right now. Wait a minute and try again." : `Gemini error ${r.status}: ${data.error?.message || ""}`);
+    e.status = r.status; e.keyBad = keyBad; throw e;
   }
   return (data.candidates?.[0]?.content?.parts || []).filter((x) => x.text && !x.thought).map((x) => x.text).join("");
 }
@@ -388,7 +410,7 @@ async function lookupBusiness({ url, files }) {
       const t = await geminiOnce([{ text: `Find this business from its Google Maps link: ${url}${hint.name ? ` (name: ${hint.name})` : ""}. Return ONLY a JSON object with keys: ${BIZ_FIELDS}. Use null for unknown values. Copy reviews word for word; do not invent anything.` }], { tools: [{ google_search: {} }] });
       details = parseJsonLoose(t); how = "Google search";
     } catch (e) {
-      if (e.status === 429 || e.status === 400 || e.status === 403) {
+      if (!e.keyBad && (e.status === 429 || e.status === 400 || e.status === 403)) {
         const err = new Error("Automatic lookup isn't available on your free Gemini plan. Add 2–3 screenshots of their Google Maps page (main info, hours, reviews) and tap Get details again.");
         err.needScreenshots = true; throw err;
       }
@@ -495,10 +517,14 @@ function viewSettings() {
     ${hasKeys() ? `<button class="small" id="sForget">Remove keys from this device</button>` : ""}
   </div>`;
   $("#sSave").onclick = async () => {
-    cfg.set("gemini_key", $("#sGem").value.trim()); cfg.set("gh_token", $("#sGh").value.trim());
+    cfg.set("gemini_key", cleanKey($("#sGem").value)); cfg.set("gh_token", cleanToken($("#sGh").value));
     cfg.set("lead_email", $("#sMail").value.trim()); cfg.set("model", $("#sModel").value.trim() || "gemini-flash-latest");
     if (!hasKeys()) return ($("#sMsg").textContent = "Please fill in both keys.");
-    $("#sMsg").innerHTML = `<span class="spinner"></span> Connecting to GitHub…`;
+    $("#sGem").value = cfg.get("gemini_key");
+    $("#sMsg").innerHTML = `<span class="spinner"></span> Checking your Gemini key…`;
+    const gk = await checkGeminiKey();
+    if (gk) return ($("#sMsg").textContent = gk);
+    $("#sMsg").innerHTML = `<span class="spinner"></span> Gemini key works ✓ Connecting to GitHub…`;
     try { OWNER = ""; cfg.set("owner", ""); const o = await ghOwner(); loaded = false; loading = null; $("#sMsg").textContent = `Connected as ${o}.`; if (location.hash === "#/") route(); else location.hash = "/"; }
     catch (e) { $("#sMsg").textContent = e.message; }
   };
