@@ -15,6 +15,21 @@ Describe a client's business, and Claude builds the website. You refine it by ch
 
 ---
 
+## Forge Lite: free, no server, no card (recommended)
+
+`docs/index.html` is a complete builder that runs in your browser. It's hosted free on GitHub Pages:
+- AI: Google Gemini (free key), called straight from your browser
+- Storage: your private `forge-data` GitHub repo, so it works on any device
+- Client sites: published to GitHub Pages (`https://<you>.github.io/site-<client>/`)
+- Contact-form leads: emailed to you via FormSubmit (set your email in Settings)
+
+Setup (one time):
+1. Make this repo **public** (Settings → General → Danger Zone → Change visibility). It contains no keys.
+2. **Settings → Pages**: Source **Deploy from a branch**, Branch **main**, folder **/docs**, then **Save**.
+3. Open `https://<your-username>.github.io/forge-site-builder/` and enter your Gemini key and GitHub token in Settings. They're stored only in that browser.
+
+---
+
 ## Put it online for FREE (no card)
 
 How the free setup works:

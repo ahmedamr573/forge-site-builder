@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Forge Lite</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237c5cff'/%3E%3Cstop offset='1' stop-color='%23ff6fb1'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#0b0c10;--panel:#14161c;--panel2:#1b1e26;--line:#272b36;--text:#e8eaf0;--muted:#8b91a1;--accent:#7c5cff;--accent2:#a48bff;--ok:#2fbf71;--err:#ef4444}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:15px/1.5 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+a{color:var(--accent2);text-decoration:none}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:10px 14px;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+button:disabled{opacity:.5}
+.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.danger{color:var(--err)}.small{padding:6px 10px;font-size:13px}.block{width:100%}
+input,textarea,select{font:inherit;width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 12px;outline:none}
+input:focus,textarea:focus{border-color:var(--accent)}
+label{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px}
+.muted{color:var(--muted)}.row{display:flex;gap:8px;align-items:center}.grow{flex:1;min-width:0}
+.top{position:sticky;top:0;z-index:10;height:56px;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+.logo{font-weight:800;font-size:17px;display:flex;align-items:center;gap:8px;color:var(--text)}
+.logo i{width:22px;height:22px;border-radius:7px;background:linear-gradient(135deg,var(--accent),#ff6fb1);display:inline-block}
+.wrap{max-width:860px;margin:0 auto;padding:18px 14px 60px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.pill{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
+.pill.live{color:var(--ok);border-color:#1f5f3d;background:#0f2a1d}
+.tabs{display:flex;border-bottom:1px solid var(--line);margin:0 -14px 12px;position:sticky;top:56px;background:var(--bg);z-index:5}
+.tabs button{flex:1;border:0;border-radius:0;background:none;color:var(--muted);padding:12px 0;border-bottom:2px solid transparent}
+.tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
+.frame{background:#fff;border-radius:12px;overflow:hidden;margin:0 auto;transition:width .25s;height:62vh;max-width:100%}
+.frame iframe{width:100%;height:100%;border:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chips button{font-size:12px;padding:5px 10px;border-radius:99px}
+.msg{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-bottom:8px}
+.spinner{width:12px;height:12px;border:2px solid var(--muted);border-top-color:transparent;border-radius:50%;animation:spin .8s linear infinite;display:inline-block}
+@keyframes spin{to{transform:rotate(360deg)}}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:10px 16px;border-radius:10px;opacity:0;transition:.2s;pointer-events:none;z-index:99;max-width:90vw}
+.toast.show{opacity:1}
+.modal{position:fixed;inset:0;background:#000b;display:none;align-items:flex-end;justify-content:center;z-index:50}
+.modal.open{display:flex}.modal .box{background:var(--panel);border:1px solid var(--line);border-radius:18px 18px 0 0;padding:18px;width:min(640px,100%);max-height:92vh;overflow:auto}
+code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--panel2);padding:1px 5px;border-radius:5px}
+.thumb{height:150px;background:#fff;border-radius:10px;overflow:hidden;position:relative;margin:-2px 0 10px}
+.thumb iframe{width:1280px;height:800px;border:0;transform:scale(.27);transform-origin:0 0;pointer-events:none}
+.empty{display:grid;place-items:center;height:100%;background:var(--panel2);color:var(--muted)}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="toast" id="toast"></div>
+<div class="modal" id="modal"><div class="box" id="modalBox"></div></div>
+
+<script>
+"use strict";
+// ============================================================
+// Forge Lite: AI website builder that runs entirely in the browser.
+// - AI: Google Gemini (free tier), called directly from the browser
+// - Storage: your private GitHub repo "forge-data" (folder lite/)
+// - Hosting: each client site is published to GitHub Pages (site-<slug>)
+// Keys are stored only in this browser (localStorage), never on a server.
+// ============================================================
+
+const DATA_REPO = "forge-data";
+const APP_REPO = "forge-site-builder";   // where built-in skills live (skills/ folder)
+const SITE_PREFIX = "site-";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const cfg = {
+  get: (k, d = "") => localStorage.getItem("forge_" + k) ?? d,
+  set: (k, v) => localStorage.setItem("forge_" + k, v),
+};
+const API_GH = cfg.get("gh_api", "https://api.github.com");
+const API_GEMINI = cfg.get("gemini_api", "https://generativelanguage.googleapis.com");
+
+function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), 2800); }
+function openModal(html) { $("#modalBox").innerHTML = html; $("#modal").classList.add("open"); }
+function closeModal() { $("#modal").classList.remove("open"); }
+$("#modal").onclick = (e) => { if (e.target.id === "modal") closeModal(); };
+
+// ---------- base64 <-> UTF-8 ----------
+function b64encode(str) {
+  const bytes = new TextEncoder().encode(str); let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+function b64decode(b64) {
+  const bin = atob(b64.replace(/\n/g, "")); const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+// ---------- GitHub ----------
+let OWNER = cfg.get("owner");
+async function gh(method, path, body) {
+  const r = await fetch(API_GH + path, {
+    method,
+    headers: { Authorization: `Bearer ${cfg.get("gh_token")}`, Accept: "application/vnd.github+json", ...(body && { "Content-Type": "application/json" }) },
+    body: body && JSON.stringify(body),
+    cache: "no-store",
+  });
+  const data = r.status === 204 ? null : await r.json().catch(() => null);
+  if (!r.ok) {
+    const e = new Error(r.status === 401 ? "GitHub token is invalid or expired. Update it in Settings." : `GitHub: ${data?.message || r.status}`);
+    e.status = r.status; throw e;
+  }
+  return data;
+}
+async function ghOwner() { if (!OWNER) { OWNER = (await gh("GET", "/user")).login; cfg.set("owner", OWNER); } return OWNER; }
+async function ensureRepo(name, isPrivate, description) {
+  const o = await ghOwner();
+  try { return await gh("GET", `/repos/${o}/${name}`); }
+  catch (e) {
+    if (e.status !== 404) throw e;
+    try { const r = await gh("POST", "/user/repos", { name, private: isPrivate, description, auto_init: true }); await new Promise((ok) => setTimeout(ok, 1500)); return r; }
+    catch (e2) { if (e2.status === 422) return gh("GET", `/repos/${o}/${name}`); throw e2; } // already exists
+  }
+}
+async function getFile(repo, path) {
+  const o = await ghOwner();
+  try { const f = await gh("GET", `/repos/${o}/${repo}/contents/${path}`); return { text: b64decode(f.content), sha: f.sha }; }
+  catch (e) { if (e.status === 404) return null; throw e; }
+}
+async function listDir(repo, path) {
+  const o = await ghOwner();
+  try { return await gh("GET", `/repos/${o}/${repo}/contents/${path}`); }
+  catch (e) { if (e.status === 404) return []; throw e; }
+}
+async function putFile(repo, path, text, message) {
+  const o = await ghOwner();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let sha;
+    try { sha = (await gh("GET", `/repos/${o}/${repo}/contents/${path}`)).sha; } catch (e) { if (e.status !== 404) throw e; }
+    try { return await gh("PUT", `/repos/${o}/${repo}/contents/${path}`, { message, content: b64encode(text), ...(sha && { sha }) }); }
+    catch (e) { if (e.status !== 409 && e.status !== 422) throw e; await new Promise((r) => setTimeout(r, 800)); }
+  }
+  throw new Error("GitHub kept rejecting the save. Try again.");
+}
+async function deleteFile(repo, path, message) {
+  const o = await ghOwner();
+  try { const f = await gh("GET", `/repos/${o}/${repo}/contents/${path}`); await gh("DELETE", `/repos/${o}/${repo}/contents/${path}`, { message, sha: f.sha }); }
+  catch (e) { if (e.status !== 404) throw e; }
+}
+
+// ---------- Data (stored in the private forge-data repo) ----------
+let projects = JSON.parse(cfg.get("cache_projects", "[]"));
+let skills = JSON.parse(cfg.get("cache_skills", "[]"));
+const cache = () => { cfg.set("cache_projects", JSON.stringify(projects)); cfg.set("cache_skills", JSON.stringify(skills)); };
+
+async function loadAll() {
+  await ensureRepo(DATA_REPO, true, "Forge backup: client sites, versions and settings (private)");
+  const files = (await listDir(DATA_REPO, "lite/projects")).filter((f) => f.name.endsWith(".json"));
+  projects = (await Promise.all(files.map((f) => getFile(DATA_REPO, f.path).then((x) => x && JSON.parse(x.text))))).filter(Boolean);
+  projects.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+  await loadSkills();
+  cache();
+}
+async function saveProject(p) {
+  p.updatedAt = new Date().toISOString();
+  const i = projects.findIndex((x) => x.id === p.id); if (i >= 0) projects[i] = p; else projects.unshift(p);
+  cache();
+  await putFile(DATA_REPO, `lite/projects/${p.id}.json`, JSON.stringify(p, null, 2), `Save ${p.name}`);
+}
+const versionPath = (p, n) => `lite/projects/${p.id}/v${n}.html`;
+const htmlCache = new Map();
+async function getVersion(p, n) {
+  const k = p.id + ":" + n;
+  if (!htmlCache.has(k)) { const f = await getFile(DATA_REPO, versionPath(p, n)); htmlCache.set(k, f ? f.text : ""); }
+  return htmlCache.get(k);
+}
+async function addVersion(p, html, note) {
+  const n = (p.versions.at(-1)?.n || 0) + 1;
+  await putFile(DATA_REPO, versionPath(p, n), html, `${p.name} v${n}`);
+  htmlCache.set(p.id + ":" + n, html);
+  p.versions.push({ n, note: String(note).slice(0, 200), at: new Date().toISOString() });
+  await saveProject(p);
+  return n;
+}
+function slugify(s) {
+  return String(s).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/['’]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "site";
+}
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+// ---------- Skills ----------
+function parseSkill(text) {
+  let name = "", description = "", isDefault = false, body = text;
+  const m = text.match(/^---\s*\n([\s\S]*?)\n---\s*\n?/);
+  if (m) {
+    body = text.slice(m[0].length);
+    for (const line of m[1].split("\n")) {
+      const kv = line.match(/^(name|description|default):\s*(.*)$/); if (!kv) continue;
+      const v = kv[2].trim().replace(/^["']|["']$/g, "");
+      if (kv[1] === "name") name = v; else if (kv[1] === "description") description = v; else isDefault = v === "true";
+    }
+  }
+  if (!name) name = (body.match(/^#\s+(.+)$/m) || [])[1] || "Imported skill";
+  return { name: name.trim(), description: description.trim(), content: body.trim(), isDefault };
+}
+async function loadSkills() {
+  const saved = (await Promise.all((await listDir(DATA_REPO, "lite/skills")).filter((f) => f.name.endsWith(".json"))
+    .map((f) => getFile(DATA_REPO, f.path).then((x) => x && JSON.parse(x.text))))).filter(Boolean);
+  // Built-in skills from the app repo's skills/ folder
+  const builtin = [];
+  try {
+    for (const entry of await listDir(APP_REPO, "skills")) {
+      let path = null;
+      if (entry.type === "dir") path = `skills/${entry.name}/SKILL.md`;
+      else if (entry.name.endsWith(".md") && entry.name.toLowerCase() !== "readme.md") path = entry.path;
+      if (!path) continue;
+      const f = await getFile(APP_REPO, path); if (!f) continue;
+      const s = parseSkill(f.text);
+      const id = "builtin-" + slugify(path);
+      const pref = saved.find((x) => x.id === id);
+      builtin.push({ ...s, id, builtin: true, source: `built-in: ${path}`, isDefault: pref ? pref.isDefault : s.isDefault });
+    }
+  } catch (e) { console.warn("built-in skills unavailable", e); }
+  skills = [...builtin, ...saved.filter((s) => !s.builtin)];
+}
+async function saveSkill(s) {
+  const i = skills.findIndex((x) => x.id === s.id); if (i >= 0) skills[i] = s; else skills.push(s);
+  cache();
+  // built-in skills: only the Default preference is stored
+  await putFile(DATA_REPO, `lite/skills/${s.id}.json`, JSON.stringify(s.builtin ? { id: s.id, builtin: true, isDefault: s.isDefault } : s, null, 2), `Skill: ${s.name}`);
+}
+function rawUrls(input) {
+  const u = new URL(String(input).trim());
+  if (u.hostname !== "github.com") return [u.toString()];
+  const [owner, repo, kind, branch, ...rest] = u.pathname.split("/").filter(Boolean);
+  const raw = (b, p) => `https://raw.githubusercontent.com/${owner}/${repo}/${b}/${p}`;
+  if (kind === "blob") return [raw(branch, rest.join("/"))];
+  if (kind === "tree") return [raw(branch, (rest.length ? rest.join("/") + "/" : "") + "SKILL.md")];
+  return ["main", "master"].map((b) => raw(b, "SKILL.md"));
+}
+async function importSkill(url) {
+  const u = new URL(url.trim());
+  if (!["github.com", "raw.githubusercontent.com", "gist.githubusercontent.com"].includes(u.hostname)) throw new Error("Only GitHub links are supported (or paste the text instead)");
+  for (const raw of rawUrls(url)) {
+    const r = await fetch(raw); if (!r.ok) continue;
+    return { ...parseSkill(await r.text()), source: raw };
+  }
+  throw new Error("Couldn't download that skill. Copy the link from your browser's address bar on GitHub.");
+}
+
+// ---------- AI (Gemini) ----------
+const SYSTEM = `You are an expert web designer and front-end developer at a premium web agency.
+You build polished, modern, conversion-focused websites for small businesses and clients.
+
+Output rules (strict):
+- Reply with ONE complete HTML document and nothing else: no explanation, no markdown fences.
+- Start with <!DOCTYPE html> and end with </html>.
+- Everything in one file: CSS in a <style> tag, JS in a <script> tag. No build step.
+- Allowed external resources: Google Fonts, and images from https://picsum.photos/seed/<word>/<w>/<h> (use descriptive seed words) unless the user gives image URLs.
+- Fully responsive (mobile first), accessible (semantic HTML, alt text, contrast), fast.
+- Include proper <title>, meta description, Open Graph tags and a favicon (inline SVG data URI).
+- Use smooth scrolling, tasteful hover states, and subtle animations. Avoid generic template look: pick a distinctive palette and type pairing that suits the business.
+- Write realistic, specific copy for the business (no lorem ipsum). Use placeholders like "(555) 123-4567" only when real details are not given.
+- Contact/lead forms: use a plain <form> with NO action attribute and inputs that each have a name attribute. The hosting platform handles submission automatically and shows a thank-you message.
+- When editing an existing site, keep everything the user did not ask to change, and return the FULL updated document.`;
+
+function buildSystem(active) {
+  if (!active.length) return SYSTEM;
+  return `${SYSTEM}
+
+The agency has enabled the following design skills for this site. Apply their visual design, UX, copywriting and accessibility guidance.
+They may have been written for other tools: ignore any parts about workflows, files, tools, reports, checklists to output, or response format.
+The output rules above always win (reply with one complete HTML document only).
+
+${active.map((k) => `<skill name="${k.name.replace(/"/g, "'")}">\n${k.content}\n</skill>`).join("\n\n")}`;
+}
+function extractHtml(text) {
+  const start = text.search(/<!DOCTYPE html|<html/i); if (start === -1) return null;
+  const end = text.toLowerCase().lastIndexOf("</html>");
+  return text.slice(start, end === -1 ? undefined : end + 7).trim();
+}
+async function generate({ p, currentHtml, request, onText, signal }) {
+  const context = [`Business / project name: ${p.name}`, p.client && `Client: ${p.client}`, p.brief && `Brief:\n${p.brief}`].filter(Boolean).join("\n");
+  const recent = p.chat.slice(-8).map((m) => `- ${m.text}`).join("\n");
+  const content = currentHtml
+    ? `${context}\n\nEarlier change requests (already applied):\n${recent || "(none)"}\n\nCurrent site:\n<current_html>\n${currentHtml}\n</current_html>\n\nChange request:\n${request}\n\nReturn the full updated HTML document.`
+    : `${context}\n\nBuild the website.\n\nInstructions:\n${request}`;
+  const active = skills.filter((k) => (p.skillIds || []).includes(k.id));
+  const model = cfg.get("model", "gemini-flash-latest");
+  const r = await fetch(`${API_GEMINI}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+    method: "POST", signal,
+    headers: { "Content-Type": "application/json", "x-goog-api-key": cfg.get("gemini_key") },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: buildSystem(active) }] },
+      contents: [{ role: "user", parts: [{ text: content }] }],
+      generationConfig: { maxOutputTokens: 65536 },
+    }),
+  });
+  if (!r.ok) {
+    const body = await r.text().catch(() => "");
+    if (r.status === 429) throw new Error("Gemini's free limit was reached. Wait a minute and try again.");
+    if (r.status === 503) throw new Error("Gemini is busy right now (high demand). Wait a minute and try again.");
+    if (r.status === 400 && /API key/i.test(body)) throw new Error("Your Gemini key isn't valid. Check it in Settings.");
+    if (r.status === 404) throw new Error(`Model "${model}" wasn't found. Change it in Settings.`);
+    throw new Error(`Gemini error ${r.status}: ${body.slice(0, 200)}`);
+  }
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  let buf = "", text = "", finish = null;
+  while (true) {
+    const { value, done } = await reader.read(); if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (!line.startsWith("data:")) continue;
+      let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
+      const cand = ev.candidates?.[0];
+      for (const part of cand?.content?.parts || []) if (part.text && !part.thought) { text += part.text; onText(text); }
+      if (cand?.finishReason) finish = cand.finishReason;
+    }
+  }
+  if (finish === "SAFETY" || finish === "PROHIBITED_CONTENT") throw new Error("Gemini declined this request. Try rephrasing it.");
+  const html = extractHtml(text);
+  if (!html) throw new Error("No website came back. Try again.");
+  return { html, truncated: finish === "MAX_TOKENS" };
+}
+
+// ---------- Publishing to GitHub Pages ----------
+function formScript() {
+  const email = cfg.get("lead_email");
+  const target = email ? `https://formsubmit.co/ajax/${encodeURIComponent(email)}` : "";
+  return `<script>(function(){var T=${JSON.stringify(target)};document.addEventListener("submit",async function(e){var f=e.target;if(!(f instanceof HTMLFormElement)||f.getAttribute("action"))return;e.preventDefault();var b=f.querySelector("[type=submit],button:not([type])");if(b)b.disabled=true;var d={};new FormData(f).forEach(function(v,k){d[k]=String(v)});d._subject="New message from "+document.title;try{if(T){var r=await fetch(T,{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify(d)});if(!r.ok)throw 0}f.innerHTML='<div style="padding:1.5rem;text-align:center;font:inherit"><strong>Thank you!</strong><br>We received your message and will be in touch soon.</div>'}catch(_){if(b)b.disabled=false;alert("Sorry, something went wrong. Please try again.")}})})();<\/script>`;
+}
+function withForms(html) {
+  const s = formScript();
+  return /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, s + "</body>") : html + s;
+}
+async function publish(p, n) {
+  const o = await ghOwner();
+  const repo = SITE_PREFIX + p.slug;
+  const html = await getVersion(p, n);
+  await ensureRepo(repo, false, `Website: ${p.name} (built with Forge)`);
+  await putFile(repo, "index.html", withForms(html), `Publish ${p.name} v${n}`);
+  if (p.domain) await putFile(repo, "CNAME", p.domain + "\n", "Custom domain");
+  else await deleteFile(repo, "CNAME", "Remove custom domain");
+  try { await gh("POST", `/repos/${o}/${repo}/pages`, { source: { branch: "main", path: "/" } }); }
+  catch (e) { if (e.status !== 409) throw e; }
+  try { await gh("PUT", `/repos/${o}/${repo}/pages`, { cname: p.domain || null, source: { branch: "main", path: "/" } }); } catch { /* ok */ }
+  p.publishedVersion = n;
+  p.pagesUrl = p.domain ? `https://${p.domain}/` : `https://${o.toLowerCase()}.github.io/${repo}/`;
+  await saveProject(p);
+}
+async function unpublish(p) {
+  await putFile(SITE_PREFIX + p.slug, "index.html", `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Offline</title></head><body style="font:18px system-ui;display:grid;place-items:center;height:90vh;color:#666">This site is currently offline.</body></html>`, "Take offline");
+  p.publishedVersion = null; await saveProject(p);
+}
+
+// ============================================================
+// Views
+// ============================================================
+const app = $("#app");
+const hasKeys = () => cfg.get("gh_token") && cfg.get("gemini_key");
+let loaded = false, loading = null;
+
+async function route() {
+  const h = location.hash.slice(1) || "/";
+  if (!hasKeys() && h !== "/settings") { location.hash = "/settings"; return; }
+  if (h === "/settings") return viewSettings();
+  if (!loaded) {
+    app.innerHTML = topbar("") + `<div class="wrap muted"><span class="spinner"></span> Loading your sites from GitHub…</div>`;
+    try { await (loading ||= loadAll()); loaded = true; }
+    catch (e) { loading = null; app.innerHTML = topbar("") + `<div class="wrap"><div class="card"><b>Couldn't load.</b><p class="muted">${esc(e.message)}</p><a class="btn" href="#/settings">Open Settings</a> <button onclick="location.reload()">Retry</button></div></div>`; return; }
+  }
+  if (h === "/skills") return viewSkills();
+  const m = h.match(/^\/p\/([a-f0-9]{12})$/);
+  if (m) return viewEditor(m[1]);
+  return viewList();
+}
+window.addEventListener("hashchange", route);
+
+function topbar(right, back) {
+  return `<div class="top">${back ? `<a class="btn small" href="${back}">←</a>` : `<a href="#/" class="logo"><i></i>Forge</a>`}<div class="grow"></div>${right}</div>`;
+}
+
+// ---------- Settings ----------
+function viewSettings() {
+  app.innerHTML = topbar(hasKeys() ? `<a class="btn small" href="#/">Done</a>` : "") + `<div class="wrap">
+    <h1 style="margin:4px 0 6px;font-size:22px">Settings</h1>
+    <p class="muted" style="margin-top:0">Your keys are saved only in this browser on this device. Nothing is sent anywhere except Google (AI) and GitHub (storage and hosting).</p>
+    <div class="card">
+      <label>Gemini API key <span class="muted">(free: aistudio.google.com/apikey)</span></label>
+      <input id="sGem" type="password" value="${esc(cfg.get("gemini_key"))}" placeholder="AIza… or AQ.…" autocomplete="off">
+      <label>GitHub token <span class="muted">(classic, with the "repo" box ticked)</span></label>
+      <input id="sGh" type="password" value="${esc(cfg.get("gh_token"))}" placeholder="ghp_…" autocomplete="off">
+      <p class="muted" style="font-size:13px">Make one: <a target="_blank" href="https://github.com/settings/tokens/new?scopes=repo&description=forge">github.com/settings/tokens/new</a>, set "No expiration", tick <b>repo</b>, then Generate.</p>
+      <label>Email for contact-form leads <span class="muted">(optional)</span></label>
+      <input id="sMail" type="email" value="${esc(cfg.get("lead_email"))}" placeholder="you@youragency.com">
+      <p class="muted" style="font-size:13px">Contact forms on your clients' sites will email you each message (via FormSubmit). The first message asks you to confirm by email once.</p>
+      <label>AI model</label>
+      <input id="sModel" value="${esc(cfg.get("model", "gemini-flash-latest"))}">
+      <button class="primary block" style="margin-top:16px" id="sSave">Save &amp; connect</button>
+      <p id="sMsg" class="muted"></p>
+    </div>
+    ${hasKeys() ? `<button class="small" id="sForget">Remove keys from this device</button>` : ""}
+  </div>`;
+  $("#sSave").onclick = async () => {
+    cfg.set("gemini_key", $("#sGem").value.trim()); cfg.set("gh_token", $("#sGh").value.trim());
+    cfg.set("lead_email", $("#sMail").value.trim()); cfg.set("model", $("#sModel").value.trim() || "gemini-flash-latest");
+    if (!hasKeys()) return ($("#sMsg").textContent = "Please fill in both keys.");
+    $("#sMsg").innerHTML = `<span class="spinner"></span> Connecting to GitHub…`;
+    try { OWNER = ""; cfg.set("owner", ""); const o = await ghOwner(); loaded = false; loading = null; $("#sMsg").textContent = `Connected as ${o}.`; if (location.hash === "#/") route(); else location.hash = "/"; }
+    catch (e) { $("#sMsg").textContent = e.message; }
+  };
+  const f = $("#sForget"); if (f) f.onclick = () => { if (!confirm("Remove your keys from this device?")) return; ["gemini_key", "gh_token", "owner", "cache_projects", "cache_skills"].forEach((k) => localStorage.removeItem("forge_" + k)); location.hash = "/settings"; route(); };
+}
+
+// ---------- Project list ----------
+function viewList() {
+  app.innerHTML = topbar(`<a class="btn small" href="#/skills">✦ Skills</a><a class="btn small" href="#/settings">⚙</a>`) + `<div class="wrap">
+    <div class="row" style="margin-bottom:14px"><div class="grow"><h1 style="margin:0;font-size:22px">Client sites</h1>
+      <div class="muted" style="font-size:13px">${projects.length} site${projects.length === 1 ? "" : "s"} · ${projects.filter((p) => p.publishedVersion).length} live</div></div>
+      <button class="primary" id="newBtn">+ New site</button></div>
+    ${projects.length ? "" : `<div class="card" style="text-align:center;padding:30px"><h2 style="margin-top:0">No sites yet</h2><p class="muted">Describe a client's business and the AI builds the website. Then publish it and send the link.</p></div>`}
+    <div id="list"></div></div>`;
+  $("#list").innerHTML = projects.map((p) => `<div class="card">
+      <a href="#/p/${p.id}" class="thumb" style="display:block">${p.versions.length ? `<iframe data-p="${p.id}" data-n="${p.versions.at(-1).n}" sandbox></iframe>` : `<div class="empty">Not built yet</div>`}</a>
+      <div class="row"><b class="grow">${esc(p.name)}</b>${p.publishedVersion ? `<span class="pill live">● Live</span>` : `<span class="pill">Draft</span>`}</div>
+      <div class="muted" style="font-size:13px">${esc(p.client) || "&nbsp;"}</div>
+      <div class="row" style="margin-top:10px"><a class="btn small" href="#/p/${p.id}">Open</a>${p.publishedVersion ? `<a class="btn small" target="_blank" href="${esc(p.pagesUrl)}">View live ↗</a>` : ""}</div></div>`).join("");
+  // load thumbnails lazily
+  for (const fr of app.querySelectorAll("iframe[data-p]")) {
+    const p = projects.find((x) => x.id === fr.dataset.p);
+    getVersion(p, Number(fr.dataset.n)).then((html) => { fr.srcdoc = html; }).catch(() => {});
+  }
+  $("#newBtn").onclick = () => {
+    openModal(`<h2 style="margin:0 0 4px">New client site</h2><p class="muted" style="margin:0">Give the AI a good brief. You can refine it by chatting afterwards.</p>
+      <label>Business / site name *</label><input id="nName" placeholder="Bella's Bakery">
+      <label>Client contact (optional)</label><input id="nClient" placeholder="Bella Rossi · bella@example.com">
+      <label>Brief: what they do, sections, style, colors, contact details</label>
+      <textarea id="nBrief" rows="6" placeholder="Family-run Italian bakery in Austin, TX. Sourdough, pastries and custom cakes. Warm rustic look, menu section, cake order form, hours Tue–Sun 7am–3pm, 123 Main St, (512) 555-0100."></textarea>
+      <div class="row" style="margin-top:14px"><button class="grow" onclick="closeModal()">Cancel</button><button class="primary grow" id="nGo">Create &amp; build</button></div>`);
+    $("#nGo").onclick = async () => {
+      const name = $("#nName").value.trim(); if (!name) return toast("Name is required");
+      let slug = slugify(name), i = 2; while (projects.some((p) => p.slug === slug)) slug = `${slugify(name)}-${i++}`;
+      const p = { id: newId(), name, client: $("#nClient").value.trim(), brief: $("#nBrief").value.trim(), slug, domain: "", versions: [], chat: [], publishedVersion: null, pagesUrl: null,
+        skillIds: skills.filter((k) => k.isDefault).map((k) => k.id), createdAt: new Date().toISOString() };
+      $("#nGo").disabled = true; $("#nGo").textContent = "Saving…";
+      try { await saveProject(p); closeModal(); sessionStorage.setItem("autobuild", p.id); location.hash = `/p/${p.id}`; }
+      catch (e) { toast(e.message); $("#nGo").disabled = false; $("#nGo").textContent = "Create & build"; }
+    };
+  };
+}
+
+// ---------- Editor ----------
+let ctrl = null;
+async function viewEditor(id) {
+  const p = projects.find((x) => x.id === id);
+  if (!p) { location.hash = "/"; return; }
+  let viewing = p.versions.at(-1)?.n || null, tab = "build";
+
+  app.innerHTML = topbar(`<span id="badge"></span><button class="primary small" id="pubBtn">Publish</button>`, "#/") + `<div class="wrap" style="padding-top:12px">
+    <div class="row" style="margin-bottom:8px"><div class="grow"><b>${esc(p.name)}</b> <span class="muted" style="font-size:13px" id="viewing"></span></div>
+      <button class="small dev" data-w="100%">🖥</button><button class="small dev" data-w="390px">📱</button></div>
+    <div class="frame" id="frameWrap"><iframe id="frame" sandbox="allow-scripts allow-forms allow-popups allow-modals"></iframe></div>
+    <div class="tabs" style="margin-top:12px"><button data-t="build" class="on">Build</button><button data-t="history">History</button><button data-t="publish">Publish</button><button data-t="details">Details</button></div>
+    <div id="pane"></div></div>`;
+
+  const frame = $("#frame");
+  app.querySelectorAll(".dev").forEach((b) => b.onclick = () => $("#frameWrap").style.width = b.dataset.w);
+  app.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => { tab = b.dataset.t; app.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b)); renderPane(); });
+
+  async function show(n) {
+    viewing = n;
+    $("#viewing").textContent = n ? `v${n}${n === p.publishedVersion ? " (live)" : ""}` : "";
+    frame.srcdoc = n ? await getVersion(p, n) : `<div style="font:16px system-ui;color:#888;display:grid;place-items:center;height:95vh">Your site will appear here.</div>`;
+    renderTop();
+  }
+  function renderTop() {
+    $("#badge").innerHTML = p.publishedVersion ? `<span class="pill live">● Live v${p.publishedVersion}</span>` : "";
+    const btn = $("#pubBtn"); btn.disabled = !viewing || !!ctrl;
+    btn.textContent = p.publishedVersion && p.publishedVersion === viewing ? "Published ✓" : `Publish${viewing ? " v" + viewing : ""}`;
+  }
+
+  function renderPane() {
+    const pane = $("#pane");
+    if (tab === "build") {
+      const latest = p.versions.at(-1)?.n;
+      const chips = latest ? ["Make it more premium and modern", "Add a testimonials section", "Add an FAQ section", "Change the color scheme", "Improve the mobile layout", "Add a pricing section", "Make the hero more eye-catching"]
+        : ["Build a complete, beautiful website for this business based on the brief"];
+      const active = skills.filter((k) => (p.skillIds || []).includes(k.id)).map((k) => k.name);
+      pane.innerHTML = `${p.chat.map((m) => `<div class="msg"><div class="row muted" style="font-size:12px"><span class="grow">You</span><a href="#" data-v="${m.version}">v${m.version}</a></div>${esc(m.text)}</div>`).join("")}
+        <div class="muted" style="font-size:13px;margin:8px 0">✦ Skills: ${esc(active.join(", ") || "none")} · <a href="#" id="skillsTab">change</a></div>
+        <div class="chips">${chips.map((c) => `<button>${esc(c)}</button>`).join("")}</div>
+        <textarea id="prompt" rows="3" placeholder="Describe what to build or change…"></textarea>
+        <div class="row" style="margin-top:8px"><span class="grow muted" id="status" style="font-size:13px"></span>
+          <button id="stopBtn" style="display:none">Stop</button><button class="primary" id="goBtn">${latest ? "Update site" : "Generate site"}</button></div>`;
+      pane.querySelectorAll(".chips button").forEach((b) => b.onclick = () => { $("#prompt").value = b.textContent; $("#prompt").focus(); });
+      pane.querySelectorAll("[data-v]").forEach((a) => a.onclick = (e) => { e.preventDefault(); show(Number(a.dataset.v)); });
+      $("#skillsTab").onclick = (e) => { e.preventDefault(); app.querySelector('[data-t="details"]').click(); };
+      $("#goBtn").onclick = runAI;
+      $("#stopBtn").onclick = () => ctrl?.abort();
+    } else if (tab === "history") {
+      pane.innerHTML = [...p.versions].reverse().map((v) => `<div class="row" style="padding:9px 0;border-bottom:1px solid var(--line)">
+          <b>v${v.n}</b><span class="grow muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(v.note)}</span>
+          ${v.n === p.publishedVersion ? '<span class="pill live">live</span>' : ""}<button class="small" data-view="${v.n}">View</button></div>`).join("") || `<p class="muted">No versions yet.</p>`;
+      pane.querySelectorAll("[data-view]").forEach((b) => b.onclick = () => { show(Number(b.dataset.view)); window.scrollTo({ top: 0, behavior: "smooth" }); });
+    } else if (tab === "publish") {
+      const o = (OWNER || "your-username").toLowerCase();
+      pane.innerHTML = `<div class="card">${p.publishedVersion
+          ? `<b style="color:var(--ok)">● Live</b>, showing v${p.publishedVersion}<br><a target="_blank" href="${esc(p.pagesUrl)}">${esc(p.pagesUrl)}</a>
+             <p class="muted" style="font-size:13px">Free hosting on GitHub Pages. A new site can take 1–2 minutes to appear the first time.</p>
+             <div class="row"><button class="small" id="copyBtn">Copy link</button>${navigator.share ? `<button class="small" id="shareBtn">Share…</button>` : ""}<button class="small danger" id="unpubBtn">Unpublish</button></div>`
+          : `<b>Not published yet.</b><p class="muted" style="margin-bottom:0">Tap <b>Publish</b> at the top to put the version you're viewing online, then send the link to your client.</p>`}</div>
+        <div class="card"><b>Client's own domain</b> <span class="muted">(optional, e.g. after they approve)</span>
+          <label>Domain</label><div class="row"><input id="domain" placeholder="bellasbakery.com" value="${esc(p.domain || "")}"><button id="saveDomain">Save</button></div>
+          <p class="muted" style="font-size:13px">After saving, tap Publish again. At the client's domain registrar set:<br>
+          • <code>www</code>: CNAME to <code>${esc(o)}.github.io</code><br>
+          • <code>@</code>: A records <code>185.199.108.153</code>, <code>185.199.109.153</code>, <code>185.199.110.153</code>, <code>185.199.111.153</code><br>
+          HTTPS is set up automatically by GitHub (can take up to an hour).</p></div>
+        ${cfg.get("lead_email") ? `<p class="muted" style="font-size:13px">Contact forms email leads to ${esc(cfg.get("lead_email"))}.</p>` : `<p class="muted" style="font-size:13px">Tip: add your email in <a href="#/settings">Settings</a> so contact forms on client sites send you the messages.</p>`}`;
+      const c = $("#copyBtn"); if (c) c.onclick = () => { navigator.clipboard.writeText(p.pagesUrl); toast("Link copied"); };
+      const s = $("#shareBtn"); if (s) s.onclick = () => navigator.share({ title: p.name, url: p.pagesUrl }).catch(() => {});
+      const u = $("#unpubBtn"); if (u) u.onclick = async () => { if (!confirm("Take this site offline?")) return; try { await unpublish(p); toast("Unpublished"); renderPane(); renderTop(); } catch (e) { toast(e.message); } };
+      $("#saveDomain").onclick = async () => {
+        p.domain = $("#domain").value.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+        if (p.domain && !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(p.domain)) return toast("That doesn't look like a domain");
+        try { await saveProject(p); toast("Saved. Tap Publish to apply it."); } catch (e) { toast(e.message); }
+      };
+    } else if (tab === "details") {
+      pane.innerHTML = `<div class="card"><label style="margin-top:0">Name</label><input id="dName" value="${esc(p.name)}">
+          <label>Client</label><input id="dClient" value="${esc(p.client)}">
+          <label>Brief (the AI reads this every time)</label><textarea id="dBrief" rows="6">${esc(p.brief)}</textarea>
+          <button class="primary block" style="margin-top:12px" id="dSave">Save details</button></div>
+        <div class="card"><b>✦ Design skills for this site</b>
+          ${skills.map((k) => `<label style="display:flex;gap:10px;align-items:flex-start;color:var(--text)"><input type="checkbox" style="width:auto;margin-top:4px" value="${esc(k.id)}" ${(p.skillIds || []).includes(k.id) ? "checked" : ""}><span><b>${esc(k.name)}</b><br><span class="muted">${esc(k.description)}</span></span></label>`).join("") || `<p class="muted">No skills yet. Add them under ✦ Skills on the home screen.</p>`}</div>
+        <button class="small danger" id="dDel">Delete this site from Forge</button>`;
+      $("#dSave").onclick = async () => { p.name = $("#dName").value.trim() || p.name; p.client = $("#dClient").value.trim(); p.brief = $("#dBrief").value; try { await saveProject(p); toast("Saved"); } catch (e) { toast(e.message); } };
+      pane.querySelectorAll('input[type=checkbox]').forEach((cb) => cb.onchange = async () => {
+        p.skillIds = [...pane.querySelectorAll("input[type=checkbox]:checked")].map((x) => x.value);
+        try { await saveProject(p); toast("Skills updated"); } catch (e) { toast(e.message); }
+      });
+      $("#dDel").onclick = async () => {
+        if (prompt(`Type ${p.slug} to delete this site from Forge (its live link is not removed)`) !== p.slug) return;
+        try { await deleteFile(DATA_REPO, `lite/projects/${p.id}.json`, `Delete ${p.name}`); projects = projects.filter((x) => x.id !== p.id); cache(); location.hash = "/"; }
+        catch (e) { toast(e.message); }
+      };
+    }
+  }
+
+  async function runAI() {
+    const request = $("#prompt").value.trim();
+    if (!request || ctrl) return;
+    ctrl = new AbortController();
+    $("#goBtn").disabled = true; $("#stopBtn").style.display = ""; renderTop();
+    const started = Date.now(); let size = 0, lastPaint = 0;
+    const tick = setInterval(() => { const st = $("#status"); if (st) st.innerHTML = `<span class="spinner"></span> ${size ? "Writing" : "Designing"}… ${Math.round((Date.now() - started) / 1000)}s · ${(size / 1024).toFixed(1)} KB`; }, 300);
+    try {
+      const currentHtml = viewing ? await getVersion(p, viewing) : null;
+      const { html, truncated } = await generate({ p, currentHtml, request, signal: ctrl.signal, onText: (t) => {
+        size = t.length;
+        if (Date.now() - lastPaint > 1500) { lastPaint = Date.now(); const s = t.search(/<!DOCTYPE html|<html/i); if (s >= 0) frame.srcdoc = t.slice(s); }
+      } });
+      const n = await addVersion(p, html, request);
+      p.chat.push({ text: request, version: n, at: new Date().toISOString() }); p.chat = p.chat.slice(-50);
+      await saveProject(p);
+      await show(n);
+      toast(truncated ? `v${n} saved, but it was cut off. Ask the AI to finish it.` : `v${n} ready`);
+    } catch (e) {
+      if (e.name !== "AbortError") alert(e.message);
+      await show(viewing);
+    } finally {
+      clearInterval(tick); ctrl = null; renderPane(); renderTop();
+    }
+  }
+
+  $("#pubBtn").onclick = async () => {
+    const btn = $("#pubBtn"); btn.disabled = true; btn.textContent = "Publishing…";
+    try { await publish(p, viewing); toast("Live! Opening the Publish tab…"); app.querySelector('[data-t="publish"]').click(); }
+    catch (e) { alert(e.message); }
+    finally { renderTop(); }
+  };
+
+  await show(viewing);
+  renderPane();
+  if (sessionStorage.getItem("autobuild") === p.id && !p.versions.length) {
+    sessionStorage.removeItem("autobuild");
+    $("#prompt").value = "Build a complete, beautiful website for this business based on the brief.";
+    runAI();
+  }
+}
+
+// ---------- Skills ----------
+function viewSkills() {
+  app.innerHTML = topbar("", "#/") + `<div class="wrap">
+    <h1 style="margin:4px 0 6px;font-size:22px">✦ Design skills</h1>
+    <p class="muted" style="margin-top:0">Style guides the AI follows. Import a <code>SKILL.md</code> from GitHub or paste your own rules. "Default" skills switch on for new sites; pick per site under Details.</p>
+    <div id="sk"></div>
+    <div class="card"><b>Import from GitHub</b>
+      <div class="row" style="margin-top:8px"><input id="skUrl" placeholder="https://github.com/owner/repo/tree/main/skills/my-skill"><button class="primary" id="skImp">Import</button></div></div>
+    <div class="card"><b>Paste your own</b>
+      <label>Name</label><input id="skName" placeholder="My agency style">
+      <label>Rules</label><textarea id="skText" rows="6" placeholder="- Big bold headlines&#10;- Fonts: Fraunces + Inter&#10;- Sticky header with a call button"></textarea>
+      <button class="primary block" style="margin-top:10px" id="skSave">Save skill</button></div></div>`;
+  const render = () => {
+    $("#sk").innerHTML = skills.map((k) => `<div class="card"><div class="row"><div class="grow"><b>${esc(k.name)}</b> ${k.builtin ? '<span class="pill">Built-in</span>' : ""}
+        <div class="muted" style="font-size:13px">${esc(k.description)}</div></div></div>
+        <div class="row" style="margin-top:8px"><label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--text)" class="grow"><input type="checkbox" style="width:auto" data-def="${esc(k.id)}" ${k.isDefault ? "checked" : ""}> Default for new sites</label>
+        ${k.builtin ? "" : `<button class="small danger" data-del="${esc(k.id)}">Remove</button>`}</div></div>`).join("") || `<p class="muted">No skills yet.</p>`;
+    app.querySelectorAll("[data-def]").forEach((cb) => cb.onchange = async () => { const k = skills.find((x) => x.id === cb.dataset.def); k.isDefault = cb.checked; try { await saveSkill(k); toast("Saved"); } catch (e) { toast(e.message); } });
+    app.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
+      if (!confirm("Remove this skill?")) return;
+      try { await deleteFile(DATA_REPO, `lite/skills/${b.dataset.del}.json`, "Remove skill"); skills = skills.filter((x) => x.id !== b.dataset.del); cache(); render(); } catch (e) { toast(e.message); }
+    });
+  };
+  render();
+  $("#skImp").onclick = async () => {
+    const b = $("#skImp"); b.disabled = true; b.textContent = "…";
+    try { const s = await importSkill($("#skUrl").value); await saveSkill({ ...s, id: newId(), isDefault: false }); $("#skUrl").value = ""; render(); toast(`Imported ${s.name}`); }
+    catch (e) { alert(e.message); } finally { b.disabled = false; b.textContent = "Import"; }
+  };
+  $("#skSave").onclick = async () => {
+    const text = $("#skText").value.trim(); if (!text) return toast("Write some rules first");
+    const s = parseSkill(text); if ($("#skName").value.trim()) s.name = $("#skName").value.trim();
+    try { await saveSkill({ ...s, id: newId(), source: "pasted", isDefault: false }); $("#skName").value = $("#skText").value = ""; render(); toast("Saved"); } catch (e) { toast(e.message); }
+  };
+}
+
+route();
+</script>
+</body>
+</html>
