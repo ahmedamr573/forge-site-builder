@@ -273,7 +273,10 @@ function extractHtml(text) {
   return text.slice(start, end === -1 ? undefined : end + 7).trim();
 }
 async function generate({ p, currentHtml, request, onText, signal }) {
-  const context = [`Business / project name: ${p.name}`, p.client && `Client: ${p.client}`, p.brief && `Brief:\n${p.brief}`].filter(Boolean).join("\n");
+  const mapQuery = encodeURIComponent([p.name, p.address].filter(Boolean).join(", "));
+  const context = [`Business / project name: ${p.name}`, p.client && `Client: ${p.client}`, p.brief && `Brief:\n${p.brief}`,
+    p.mapsUrl && `Google Maps listing: ${p.mapsUrl}\nInclude a prominent "Find us on Google Maps" / "Get directions" button linking to that exact URL, and an embedded map in the contact/location section using: <iframe src="https://www.google.com/maps?q=${mapQuery}&output=embed" loading="lazy" style="border:0;width:100%;height:360px" allowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe>. If a Google rating is given, show it near the testimonials with a "Read our reviews on Google" link to the same URL.`,
+  ].filter(Boolean).join("\n");
   const recent = p.chat.slice(-8).map((m) => `- ${m.text}`).join("\n");
   const content = currentHtml
     ? `${context}\n\nEarlier change requests (already applied):\n${recent || "(none)"}\n\nCurrent site:\n<current_html>\n${currentHtml}\n</current_html>\n\nChange request:\n${request}\n\nReturn the full updated HTML document.`
@@ -316,6 +319,101 @@ async function generate({ p, currentHtml, request, onText, signal }) {
   const html = extractHtml(text);
   if (!html) throw new Error("No website came back. Try again.");
   return { html, truncated: finish === "MAX_TOKENS" };
+}
+
+// ---------- Import a business from Google Maps (link + screenshots) ----------
+function parseMapsUrl(url) {
+  try {
+    const u = new URL(url.trim());
+    const place = u.pathname.match(/\/maps\/place\/([^/@]+)/);
+    const at = u.pathname.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+    const q = u.searchParams.get("q") || u.searchParams.get("query");
+    return { name: place ? decodeURIComponent(place[1].replace(/\+/g, " ")) : (q || ""), lat: at?.[1], lng: at?.[2] };
+  } catch { return { name: "" }; }
+}
+// Shrink photos before sending (saves free-tier quota and upload time)
+function imageToB64(file, max = 1600) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL("image/jpeg", 0.85).split(",")[1]);
+    };
+    img.onerror = () => reject(new Error("Couldn't read one of the images"));
+    img.src = URL.createObjectURL(file);
+  });
+}
+async function geminiOnce(parts, opts = {}, onWait) {
+  // Free Gemini is often "busy" (503) for a few seconds: retry quietly before giving up.
+  for (let i = 0; ; i++) {
+    try { return await geminiOnceRaw(parts, opts); }
+    catch (e) {
+      if (![500, 503].includes(e.status) || i >= 3) throw e;
+      onWait?.(i + 1); await new Promise((r) => setTimeout(r, [3000, 7000, 12000][i]));
+    }
+  }
+}
+async function geminiOnceRaw(parts, { tools, json } = {}) {
+  const model = cfg.get("model", "gemini-flash-latest");
+  const r = await fetch(`${API_GEMINI}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": cfg.get("gemini_key") },
+    body: JSON.stringify({ contents: [{ role: "user", parts }], ...(tools && { tools }), ...(json && { generationConfig: { responseMimeType: "application/json" } }) }),
+    signal: AbortSignal.timeout(60000),
+  }).catch((err) => { const e = new Error("Gemini is busy right now. Wait a minute and try again."); e.status = 503; throw e; });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = new Error(r.status === 429 ? "Gemini's free limit was reached. Wait a minute and try again." : r.status === 503 ? "Gemini is busy right now. Wait a minute and try again." : `Gemini error ${r.status}: ${data.error?.message || ""}`);
+    e.status = r.status; throw e;
+  }
+  return (data.candidates?.[0]?.content?.parts || []).filter((x) => x.text && !x.thought).map((x) => x.text).join("");
+}
+const BIZ_FIELDS = `name, category, address, phone, website, hours (object of day -> hours), rating (number), review_count (number), reviews (array of up to 6 {author, rating, text} copied word for word), services (array), price_level, highlights (array of short facts like "Family-owned", "Free parking"), description (2-3 sentences in your own words)`;
+function parseJsonLoose(t) { const m = t.match(/\{[\s\S]*\}/); return m ? JSON.parse(m[0]) : null; }
+
+async function lookupBusiness({ url, files }) {
+  const hint = parseMapsUrl(url || "");
+  let details = null, how = "";
+  if (files.length) {
+    const parts = [{ text: `These are screenshots of a business's Google Maps listing${url ? ` (${url})` : ""}. Read them carefully and return ONLY a JSON object with these keys: ${BIZ_FIELDS}. Use null for anything not visible. Do not invent information.` }];
+    for (const f of files.slice(0, 6)) parts.push({ inline_data: { mime_type: "image/jpeg", data: await imageToB64(f) } });
+    details = parseJsonLoose(await geminiOnce(parts, { json: true }));
+    how = "screenshots";
+  } else if (url) {
+    // Try Google Search grounding (not available on every free account)
+    try {
+      const t = await geminiOnce([{ text: `Find this business from its Google Maps link: ${url}${hint.name ? ` (name: ${hint.name})` : ""}. Return ONLY a JSON object with keys: ${BIZ_FIELDS}. Use null for unknown values. Copy reviews word for word; do not invent anything.` }], { tools: [{ google_search: {} }] });
+      details = parseJsonLoose(t); how = "Google search";
+    } catch (e) {
+      if (e.status === 429 || e.status === 400 || e.status === 403) {
+        const err = new Error("Automatic lookup isn't available on your free Gemini plan. Add 2–3 screenshots of their Google Maps page (main info, hours, reviews) and tap Get details again.");
+        err.needScreenshots = true; throw err;
+      }
+      throw e;
+    }
+  }
+  if (!details) throw new Error("Couldn't read the business details. Try clearer screenshots.");
+  if (!details.name && hint.name) details.name = hint.name;
+  return { details, how };
+}
+function detailsToBrief(d, url) {
+  const L = [];
+  if (d.category || d.description) L.push([d.category, d.description].filter(Boolean).join(". "));
+  if (d.address) L.push(`Address: ${d.address}`);
+  if (d.phone) L.push(`Phone: ${d.phone}`);
+  if (d.website) L.push(`Current website: ${d.website}`);
+  if (d.hours && typeof d.hours === "object") L.push(`Hours: ${Object.entries(d.hours).map(([k, v]) => `${k} ${v}`).join("; ")}`);
+  else if (d.hours) L.push(`Hours: ${d.hours}`);
+  if (d.rating) L.push(`Google rating: ${d.rating}★${d.review_count ? ` from ${d.review_count} reviews` : ""}`);
+  if (d.price_level) L.push(`Price level: ${d.price_level}`);
+  if (d.services?.length) L.push(`Services / products: ${d.services.join(", ")}`);
+  if (d.highlights?.length) L.push(`Highlights: ${d.highlights.join(", ")}`);
+  if (d.reviews?.length) L.push(`Real customer reviews (use these as testimonials, word for word):\n${d.reviews.filter((r) => r?.text).map((r) => `- "${r.text}" (${r.author || "Google review"}${r.rating ? `, ${r.rating}★` : ""})`).join("\n")}`);
+  if (url) L.push(`Google Maps: ${url}`);
+  return L.join("\n");
 }
 
 // ---------- Publishing to GitHub Pages ----------
@@ -426,16 +524,41 @@ function viewList() {
     getVersion(p, Number(fr.dataset.n)).then((html) => { fr.srcdoc = html; }).catch(() => {});
   }
   $("#newBtn").onclick = () => {
-    openModal(`<h2 style="margin:0 0 4px">New client site</h2><p class="muted" style="margin:0">Give the AI a good brief. You can refine it by chatting afterwards.</p>
+    openModal(`<h2 style="margin:0 0 4px">New client site</h2><p class="muted" style="margin:0">Start from their Google Maps page, or write a brief yourself.</p>
+      <div class="card" style="margin:14px 0 4px;background:var(--panel2)">
+        <b>📍 Import from Google Maps</b>
+        <label>Their Google Maps link</label><input id="nMaps" placeholder="https://maps.app.goo.gl/…" inputmode="url">
+        <label>Screenshots of their Google Maps page <span class="muted">(main info, hours, reviews: 2–4 images)</span></label>
+        <input id="nShots" type="file" accept="image/*" multiple style="padding:9px">
+        <button class="block" style="margin-top:10px" id="nLookup">✨ Get details</button>
+        <p class="muted" id="nLookMsg" style="font-size:13px;margin:8px 0 0">In Google Maps, open the business, tap <b>Share → Copy link</b>. Then screenshot the top info, the hours and the reviews.</p>
+      </div>
       <label>Business / site name *</label><input id="nName" placeholder="Bella's Bakery">
       <label>Client contact (optional)</label><input id="nClient" placeholder="Bella Rossi · bella@example.com">
       <label>Brief: what they do, sections, style, colors, contact details</label>
       <textarea id="nBrief" rows="6" placeholder="Family-run Italian bakery in Austin, TX. Sourdough, pastries and custom cakes. Warm rustic look, menu section, cake order form, hours Tue–Sun 7am–3pm, 123 Main St, (512) 555-0100."></textarea>
       <div class="row" style="margin-top:14px"><button class="grow" onclick="closeModal()">Cancel</button><button class="primary grow" id="nGo">Create &amp; build</button></div>`);
+    let mapsUrl = "", address = "";
+    $("#nLookup").onclick = async () => {
+      const url = $("#nMaps").value.trim(), files = [...$("#nShots").files];
+      if (!url && !files.length) return toast("Paste their Google Maps link and/or add screenshots");
+      const b = $("#nLookup"), msg = $("#nLookMsg"); b.disabled = true; b.innerHTML = `<span class="spinner"></span> Reading their Google Maps info…`;
+      try {
+        const { details, how } = await lookupBusiness({ url, files });
+        mapsUrl = url; address = details.address || "";
+        if (details.name) $("#nName").value = details.name;
+        $("#nBrief").value = detailsToBrief(details, url) + ($("#nBrief").value.trim() ? "\n\n" + $("#nBrief").value.trim() : "");
+        msg.innerHTML = `✅ Filled in from ${esc(how)}${details.reviews?.length ? `, including ${details.reviews.length} real reviews` : ""}. Check the brief below, add style wishes, then tap <b>Create &amp; build</b>.`;
+      } catch (e) {
+        msg.innerHTML = `⚠️ ${esc(e.message)}`;
+        if (url) { mapsUrl = url; const h = parseMapsUrl(url); if (h.name && !$("#nName").value) $("#nName").value = h.name; }
+      } finally { b.disabled = false; b.textContent = "✨ Get details"; }
+    };
     $("#nGo").onclick = async () => {
       const name = $("#nName").value.trim(); if (!name) return toast("Name is required");
+      if (!mapsUrl && $("#nMaps").value.trim()) mapsUrl = $("#nMaps").value.trim();
       let slug = slugify(name), i = 2; while (projects.some((p) => p.slug === slug)) slug = `${slugify(name)}-${i++}`;
-      const p = { id: newId(), name, client: $("#nClient").value.trim(), brief: $("#nBrief").value.trim(), slug, domain: "", versions: [], chat: [], publishedVersion: null, pagesUrl: null,
+      const p = { id: newId(), name, client: $("#nClient").value.trim(), brief: $("#nBrief").value.trim(), slug, domain: "", mapsUrl, address, versions: [], chat: [], publishedVersion: null, pagesUrl: null,
         skillIds: skills.filter((k) => k.isDefault).map((k) => k.id), createdAt: new Date().toISOString() };
       $("#nGo").disabled = true; $("#nGo").textContent = "Saving…";
       try { await saveProject(p); closeModal(); sessionStorage.setItem("autobuild", p.id); location.hash = `/p/${p.id}`; }
@@ -522,12 +645,13 @@ async function viewEditor(id) {
     } else if (tab === "details") {
       pane.innerHTML = `<div class="card"><label style="margin-top:0">Name</label><input id="dName" value="${esc(p.name)}">
           <label>Client</label><input id="dClient" value="${esc(p.client)}">
+          <label>Google Maps link</label><input id="dMaps" value="${esc(p.mapsUrl || "")}" placeholder="https://maps.app.goo.gl/…">
           <label>Brief (the AI reads this every time)</label><textarea id="dBrief" rows="6">${esc(p.brief)}</textarea>
           <button class="primary block" style="margin-top:12px" id="dSave">Save details</button></div>
         <div class="card"><b>✦ Design skills for this site</b>
           ${skills.map((k) => `<label style="display:flex;gap:10px;align-items:flex-start;color:var(--text)"><input type="checkbox" style="width:auto;margin-top:4px" value="${esc(k.id)}" ${(p.skillIds || []).includes(k.id) ? "checked" : ""}><span><b>${esc(k.name)}</b><br><span class="muted">${esc(k.description)}</span></span></label>`).join("") || `<p class="muted">No skills yet. Add them under ✦ Skills on the home screen.</p>`}</div>
         <button class="small danger" id="dDel">Delete this site from Forge</button>`;
-      $("#dSave").onclick = async () => { p.name = $("#dName").value.trim() || p.name; p.client = $("#dClient").value.trim(); p.brief = $("#dBrief").value; try { await saveProject(p); toast("Saved"); } catch (e) { toast(e.message); } };
+      $("#dSave").onclick = async () => { p.name = $("#dName").value.trim() || p.name; p.client = $("#dClient").value.trim(); p.brief = $("#dBrief").value; p.mapsUrl = $("#dMaps").value.trim(); try { await saveProject(p); toast("Saved"); } catch (e) { toast(e.message); } };
       pane.querySelectorAll('input[type=checkbox]').forEach((cb) => cb.onchange = async () => {
         p.skillIds = [...pane.querySelectorAll("input[type=checkbox]:checked")].map((x) => x.value);
         try { await saveProject(p); toast("Skills updated"); } catch (e) { toast(e.message); }
