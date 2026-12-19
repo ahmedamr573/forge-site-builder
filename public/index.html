@@ -97,7 +97,7 @@ async function loadSkills() {
       <div class="grow"><b>${esc(k.name)}</b><div class="muted" style="font-size:12px">${esc(k.description || "")}</div>
       <div class="muted mono" style="font-size:11px;word-break:break-all">${esc(k.source)} · ${Math.round(k.content.length / 1000)}k chars</div></div>
       <label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" style="width:auto" ${k.isDefault ? "checked" : ""} onchange="api('/api/skills/${k.id}',{method:'PATCH',body:{isDefault:this.checked}})"> Default</label>
-      <button class="small danger" onclick="delSkill('${k.id}')">Remove</button></div></div>`).join("")
+      ${k.builtin ? `<span class="pill" title="From the skills/ folder in your code">Built-in</span>` : `<button class="small danger" onclick="delSkill('${k.id}')">Remove</button>`}</div></div>`).join("")
     : `<div class="muted">No skills yet.</div>`;
 }
 async function delSkill(id) { if (!confirm("Remove this skill from Forge and all sites?")) return; await api(`/api/skills/${id}`, { method: "DELETE" }); loadSkills(); }

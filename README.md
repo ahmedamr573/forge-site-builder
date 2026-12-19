@@ -54,6 +54,7 @@ Click **✦ Design skills** on the dashboard to add style guides the AI follows 
 - **Import from GitHub**: paste a link to a `SKILL.md` file or a skill folder, copied from your browser so the branch name is right. For example, Anthropic's visual-design skill:
   `https://github.com/anthropics/skills/tree/main/skills/frontend-design`
 - **Paste your own**: your brand rules, favorite fonts, layouts, tone of voice.
+- **Put skills in the `skills/` folder** of this repo (e.g. `skills/my-style/SKILL.md`). They load automatically on every start. You can upload them straight through GitHub's website, and Render redeploys on its own. Forge ships with `skills/agency-design`, a house style for premium, non-template client sites.
 - Tick **Default** to switch a skill on for every new site. In the editor, use **✦ Skills → Change** to pick skills for each site.
 
 Skills written for coding agents (like the process skills in `levnikolaevich/claude-code-skills`) can be imported too. Forge tells the AI to use only their design and UX guidance and ignore their workflow instructions. Skills that describe visual style have much more effect on how a site looks.
@@ -131,7 +132,8 @@ Cost: each generation or edit is roughly one full page of HTML output, typically
 server.js         routes: admin, API, hosting by domain, forms, Caddy TLS check
 lib/ai.js         AI prompt + streaming generation (Claude, Kimi, or OpenAI-compatible)
 lib/store.js      file-based storage (data/projects/<id>/…, data/skills/)
-lib/skills.js     import SKILL.md files from GitHub
+lib/skills.js     import SKILL.md files from GitHub, load skills/ folder
+skills/           built-in design skills (loaded at startup)
 lib/auth.js       password login, signed cookie
 public/           dashboard, editor, login UI
 Dockerfile, docker-compose.yml, Caddyfile   deployment

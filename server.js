@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as store from "./lib/store.js";
 import { generateSite, aiKeyConfigured, PROVIDER, MODEL } from "./lib/ai.js";
-import { fetchSkill, parseSkill } from "./lib/skills.js";
+import { fetchSkill, parseSkill, loadBundledSkills } from "./lib/skills.js";
 import { checkPassword, setSession, clearSession, requireAuth } from "./lib/auth.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -11,6 +11,8 @@ const PORT = Number(process.env.PORT || 3000);
 const APP_HOST = (process.env.APP_HOST || "").toLowerCase();       // e.g. app.youragency.com
 const BASE_DOMAIN = (process.env.BASE_DOMAIN || "").toLowerCase(); // e.g. youragency.com -> <slug>.youragency.com
 const SECURE = process.env.NODE_ENV === "production";
+
+const bundledCount = store.syncBundledSkills(loadBundledSkills(path.join(here, "skills")));
 
 const app = express();
 app.set("trust proxy", true);
@@ -272,7 +274,11 @@ app.patch("/api/skills/:sid", (req, res) => {
   s ? res.json(s) : res.status(404).json({ error: "Not found" });
 });
 
-app.delete("/api/skills/:sid", (req, res) => { store.deleteSkill(req.params.sid); res.json({ ok: true }); });
+app.delete("/api/skills/:sid", (req, res) => {
+  if (store.getSkill(req.params.sid)?.builtin) return res.status(400).json({ error: "This skill comes from the skills/ folder. Remove the file there instead." });
+  store.deleteSkill(req.params.sid);
+  res.json({ ok: true });
+});
 
 app.get("/api/projects/:id/forms", (req, res) => {
   const p = getP(req, res); if (!p) return;
@@ -282,6 +288,6 @@ app.get("/api/projects/:id/forms", (req, res) => {
 app.listen(PORT, () => {
   console.log(`Forge running on http://localhost:${PORT}`);
   if (!process.env.ADMIN_PASSWORD) console.warn("WARNING: set ADMIN_PASSWORD or you can't log in.");
-  console.log(`AI: ${PROVIDER} / ${MODEL}`);
+  console.log(`AI: ${PROVIDER} / ${MODEL} · ${bundledCount} built-in skill(s) loaded from skills/`);
   if (!aiKeyConfigured()) console.warn("WARNING: no API key set for the AI provider; generation will fail.");
 });
