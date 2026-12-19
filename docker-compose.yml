@@ -1,0 +1,27 @@
+services:
+  forge:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - forge-data:/data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - ACME_EMAIL=${ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - forge
+
+volumes:
+  forge-data:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,12 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in · Forge</title><link rel="stylesheet" href="/assets/app.css"></head>
+<body style="display:grid;place-items:center">
+<form method="post" action="/login" class="card" style="padding:28px;width:min(380px,92vw)">
+  <div class="logo" style="margin-bottom:18px"><i></i>Forge</div>
+  <label for="pw">Password</label>
+  <input id="pw" type="password" name="password" autofocus required>
+  <p id="err" class="danger" style="display:none;margin:8px 0 0">Wrong password.</p>
+  <button class="primary" style="width:100%;justify-content:center;margin-top:16px">Sign in</button>
+</form>
+<script>if(location.search.includes("error"))document.getElementById("err").style.display="block"</script>
+</body></html>

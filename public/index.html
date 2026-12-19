@@ -1,0 +1,118 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Client sites · Forge</title><link rel="stylesheet" href="/assets/app.css"></head>
+<body>
+<div class="topbar">
+  <div class="logo"><i></i>Forge</div><div class="grow"></div>
+  <button id="skillsBtn">✦ Design skills</button>
+  <button class="primary" id="newBtn">+ New client site</button>
+  <form method="post" action="/logout"><button>Log out</button></form>
+</div>
+<div class="wrap">
+  <div class="row" style="margin-bottom:18px">
+    <div class="grow"><h1 style="margin:0;font-size:24px">Client sites</h1><div class="muted" id="count"></div></div>
+    <input id="q" placeholder="Search sites or clients…" style="max-width:260px">
+  </div>
+  <div class="grid" id="grid"></div>
+  <div id="empty" class="card" style="display:none;padding:40px;text-align:center">
+    <h2 style="margin-top:0">No sites yet</h2>
+    <p class="muted">Describe a client's business and the AI builds the website. Then publish it in one click.</p>
+    <button class="primary" onclick="openNew()">Build your first site</button>
+  </div>
+</div>
+
+<div class="modal" id="newModal"><form class="box" id="newForm">
+  <h2>New client site</h2><p class="muted" style="margin:0">Give the AI a good brief. You can refine it by chatting afterwards.</p>
+  <label>Business / site name *</label><input name="name" required placeholder="Bella's Bakery">
+  <label>Client contact (optional)</label><input name="client" placeholder="Bella Rossi · bella@example.com">
+  <label>Brief: what the business does, pages, style, colors, contact details</label>
+  <textarea name="brief" rows="6" placeholder="Family-run Italian bakery in Austin, TX. Sells sourdough, pastries and custom cakes. Wants a warm, rustic look, a menu section, cake order inquiry form, hours (Tue–Sun 7am–3pm), address 123 Main St, phone (512) 555-0100. Instagram @bellasbakes."></textarea>
+  <div class="row" style="justify-content:flex-end;margin-top:16px">
+    <button type="button" onclick="closeNew()">Cancel</button>
+    <button class="primary">Create &amp; build</button>
+  </div>
+</form></div>
+
+<div class="modal" id="skillsModal"><div class="box" style="width:min(680px,94vw);max-height:90vh;overflow:auto">
+  <div class="row"><h2 class="grow">Design skills</h2><button onclick="closeSkills()">Close</button></div>
+  <p class="muted" style="margin-top:0">Skills are style guides the AI follows when building. Import a <code>SKILL.md</code> from GitHub or paste your own (brand rules, layouts you like, fonts, tone). Turn them on per site in the editor. "Default" skills are switched on for new sites.</p>
+  <div id="skillList"></div>
+  <h3 style="margin:18px 0 0">Import from GitHub</h3>
+  <div class="row" style="margin-top:8px"><input id="skillUrl" placeholder="https://github.com/owner/repo/blob/main/skills/my-skill/SKILL.md"><button class="primary" id="importSkill">Import</button></div>
+  <details style="margin-top:14px"><summary style="cursor:pointer">…or paste a skill / style guide</summary>
+    <label>Name</label><input id="skillName" placeholder="My agency style">
+    <label>Instructions (Markdown)</label><textarea id="skillText" rows="8" placeholder="- Use generous whitespace and large, bold headlines&#10;- Fonts: Fraunces for headings, Inter for body&#10;- Always include a sticky header with a call-to-action button&#10;- Rounded corners 16px, soft shadows, no gradients"></textarea>
+    <div class="row" style="margin-top:8px"><span class="grow"></span><button class="primary" id="pasteSkill">Save skill</button></div>
+  </details>
+</div></div>
+
+<script>
+let projects = [];
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function openNew(){ $("#newModal").classList.add("open"); $("#newForm [name=name]").focus(); }
+function closeNew(){ $("#newModal").classList.remove("open"); }
+$("#newBtn").onclick = openNew;
+$("#newModal").onclick = (e) => { if (e.target.id === "newModal") closeNew(); };
+
+$("#newForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(e.target));
+  const r = await fetch("/api/projects", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body) });
+  const p = await r.json();
+  if (!r.ok) return alert(p.error);
+  location.href = `/p/${p.id}?build=1`;
+};
+
+function render() {
+  const q = $("#q").value.toLowerCase();
+  const list = projects.filter((p) => (p.name + " " + p.client).toLowerCase().includes(q));
+  $("#count").textContent = `${projects.length} site${projects.length === 1 ? "" : "s"} · ${projects.filter(p=>p.publishedVersion).length} live`;
+  $("#empty").style.display = projects.length ? "none" : "block";
+  $("#grid").innerHTML = list.map((p) => {
+    const v = p.versions.at(-1)?.n;
+    const live = p.hosting.customUrls[0] || p.hosting.subdomainUrl || p.hosting.pathUrl;
+    return `<div class="card">
+      <a class="thumb" href="/p/${p.id}" style="display:block">${v ? `<iframe loading="lazy" sandbox="" src="/preview/${p.id}/${v}"></iframe>` : `<div class="empty">Not built yet</div>`}</a>
+      <div class="body">
+        <div class="row"><h3 class="grow">${esc(p.name)}</h3>${p.publishedVersion ? `<span class="pill live">● Live</span>` : `<span class="pill">Draft</span>`}</div>
+        <div class="muted" style="font-size:12px">${esc(p.client) || "&nbsp;"}</div>
+        <div class="row" style="margin-top:10px">
+          <a class="btn small" href="/p/${p.id}">Open editor</a>
+          ${p.publishedVersion ? `<a class="btn small" target="_blank" href="${esc(live)}">View live ↗</a>` : ""}
+          <span class="grow"></span><span class="muted" style="font-size:11px">${v ? "v" + v : ""}</span>
+        </div>
+      </div></div>`;
+  }).join("");
+}
+$("#q").oninput = render;
+
+// ---- skills ----
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { "Content-Type": "application/json" }, body: opts.body && JSON.stringify(opts.body) });
+  const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || r.statusText); return d;
+}
+async function loadSkills() {
+  const skills = await api("/api/skills");
+  $("#skillList").innerHTML = skills.length ? skills.map((k) => `<div class="box2"><div class="row">
+      <div class="grow"><b>${esc(k.name)}</b><div class="muted" style="font-size:12px">${esc(k.description || "")}</div>
+      <div class="muted mono" style="font-size:11px;word-break:break-all">${esc(k.source)} · ${Math.round(k.content.length / 1000)}k chars</div></div>
+      <label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" style="width:auto" ${k.isDefault ? "checked" : ""} onchange="api('/api/skills/${k.id}',{method:'PATCH',body:{isDefault:this.checked}})"> Default</label>
+      <button class="small danger" onclick="delSkill('${k.id}')">Remove</button></div></div>`).join("")
+    : `<div class="muted">No skills yet.</div>`;
+}
+async function delSkill(id) { if (!confirm("Remove this skill from Forge and all sites?")) return; await api(`/api/skills/${id}`, { method: "DELETE" }); loadSkills(); }
+function closeSkills() { $("#skillsModal").classList.remove("open"); }
+$("#skillsBtn").onclick = () => { $("#skillsModal").classList.add("open"); loadSkills(); };
+$("#skillsModal").onclick = (e) => { if (e.target.id === "skillsModal") closeSkills(); };
+$("#importSkill").onclick = async (e) => {
+  e.target.disabled = true; e.target.textContent = "Importing…";
+  try { await api("/api/skills", { method: "POST", body: { url: $("#skillUrl").value } }); $("#skillUrl").value = ""; loadSkills(); }
+  catch (err) { alert(err.message); } finally { e.target.disabled = false; e.target.textContent = "Import"; }
+};
+$("#pasteSkill").onclick = async () => {
+  try { await api("/api/skills", { method: "POST", body: { name: $("#skillName").value, content: $("#skillText").value } }); $("#skillName").value = $("#skillText").value = ""; loadSkills(); }
+  catch (err) { alert(err.message); }
+};
+fetch("/api/projects").then((r) => r.json()).then((d) => { projects = d; render(); });
+</script>
+</body></html>

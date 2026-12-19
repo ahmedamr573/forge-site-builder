@@ -1,0 +1,258 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Editor · Forge</title><link rel="stylesheet" href="/assets/app.css"></head>
+<body>
+<div class="topbar">
+  <a href="/" class="logo" style="color:inherit"><i></i></a>
+  <div><div id="pname" style="font-weight:600"></div><div id="pclient" class="muted" style="font-size:12px"></div></div>
+  <div class="grow"></div>
+  <span id="liveBadge"></span>
+  <button id="publishBtn" class="primary">Publish</button>
+</div>
+
+<div class="editor">
+  <aside class="side">
+    <div class="tabs">
+      <button data-tab="build" class="on">Build</button><button data-tab="history">History</button>
+      <button data-tab="code">Code</button><button data-tab="publish">Publish</button><button data-tab="leads">Leads</button>
+    </div>
+
+    <section class="pane on" id="tab-build">
+      <div class="chat" id="chat"></div>
+      <div class="composer">
+        <div class="row" style="margin-bottom:8px;font-size:12px"><span class="muted">✦ Skills:</span><span id="skillSummary" class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><a href="#" id="skillToggle">Change</a></div>
+        <div id="skillPicker" class="box2" style="display:none;margin-top:0"></div>
+        <div class="chips" id="chips"></div>
+        <textarea id="prompt" rows="4" placeholder="Describe what to build or change… (Ctrl/⌘+Enter to send)"></textarea>
+        <div class="row" style="margin-top:8px">
+          <span class="status grow" id="status"></span>
+          <button id="stopBtn" style="display:none">Stop</button>
+          <button id="sendBtn" class="primary">Generate</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="pane" id="tab-history"><div class="vlist" id="versions"></div></section>
+
+    <section class="pane" id="tab-code">
+      <p class="muted" style="margin-top:0">Edit the HTML by hand. Saving makes a new version.</p>
+      <textarea id="code" spellcheck="false"></textarea>
+      <div class="row" style="margin-top:8px"><span class="grow"></span><button id="saveCode" class="primary">Save as new version</button></div>
+    </section>
+
+    <section class="pane" id="tab-publish">
+      <div id="pubState" class="box2"></div>
+
+      <h3 style="margin:18px 0 0">Free address</h3>
+      <label>Site address (slug)</label>
+      <div class="row"><input id="slug"><button id="saveSlug">Save</button></div>
+      <div id="urls" class="muted" style="font-size:12px;margin-top:6px"></div>
+
+      <h3 style="margin:22px 0 0">Client's own domain</h3>
+      <label>Custom domains (one per line), e.g. bellasbakery.com and www.bellasbakery.com</label>
+      <textarea id="domains" rows="3" class="mono"></textarea>
+      <div class="row" style="margin-top:8px"><span class="grow"></span><button id="saveDomains">Save domains</button></div>
+      <div class="box2" style="font-size:13px">
+        <strong>DNS setup for the client's domain</strong> (at their registrar: GoDaddy, Namecheap, Cloudflare…)
+        <ul style="padding-left:18px;margin:8px 0">
+          <li><code>www</code>: <b>CNAME</b> to <code class="dnsTarget"></code></li>
+          <li>Root domain (<code>@</code>): <b>A</b> record to your server's IP address (or ALIAS/ANAME to <code class="dnsTarget"></code> if supported)</li>
+        </ul>
+        <span class="muted">HTTPS certificates are issued automatically on the first visit once DNS points here (with the included Caddy setup).</span>
+      </div>
+
+      <h3 style="margin:22px 0 0">Project details</h3>
+      <label>Name</label><input id="fName">
+      <label>Client</label><input id="fClient">
+      <label>Brief (the AI reads this on every generation)</label><textarea id="fBrief" rows="6"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button id="delBtn" class="danger">Delete site</button><span class="grow"></span><button id="saveDetails">Save details</button>
+      </div>
+    </section>
+
+    <section class="pane" id="tab-leads">
+      <p class="muted" style="margin-top:0">Contact form submissions from the live site.</p>
+      <div id="leads"></div>
+    </section>
+  </aside>
+
+  <main class="stage">
+    <div class="stagebar">
+      <button class="small dev" data-w="100%">Desktop</button>
+      <button class="small dev" data-w="820px">Tablet</button>
+      <button class="small dev" data-w="390px">Mobile</button>
+      <span class="grow"></span>
+      <span class="status" id="viewing"></span>
+      <a class="btn small" id="openTab" target="_blank">Open ↗</a>
+    </div>
+    <div class="frame-wrap"><iframe id="frame" sandbox="allow-scripts allow-forms allow-popups allow-modals"></iframe></div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const id = location.pathname.split("/")[2];
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let P = null, viewing = null, ctrl = null;
+
+function toast(t){ const el=$("#toast"); el.textContent=t; el.classList.add("show"); clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove("show"),2500); }
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { "Content-Type": "application/json" }, body: opts.body && JSON.stringify(opts.body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || r.statusText);
+  return d;
+}
+
+document.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".pane").forEach((x) => x.classList.toggle("on", x.id === "tab-" + b.dataset.tab));
+  if (b.dataset.tab === "code") loadCode();
+  if (b.dataset.tab === "leads") loadLeads();
+});
+document.querySelectorAll(".dev").forEach((b) => b.onclick = () => $("#frame").style.width = b.dataset.w);
+
+function show(n) {
+  viewing = n;
+  if (!n) { $("#frame").srcdoc = `<div style="font:16px system-ui;color:#888;display:grid;place-items:center;height:95vh">Your site will appear here.</div>`; $("#viewing").textContent=""; return; }
+  $("#frame").removeAttribute("srcdoc");
+  $("#frame").src = `/preview/${id}/${n}`;
+  $("#openTab").href = `/preview/${id}/${n}`;
+  $("#viewing").textContent = `Viewing v${n}${n === P.publishedVersion ? " (live)" : ""}`;
+}
+
+function render() {
+  document.title = `${P.name} · Forge`;
+  $("#pname").textContent = P.name; $("#pclient").textContent = P.client;
+  const latest = P.versions.at(-1)?.n;
+  $("#liveBadge").innerHTML = P.publishedVersion ? `<span class="pill live">● Live: v${P.publishedVersion}</span>` : `<span class="pill">Not published</span>`;
+  $("#publishBtn").textContent = P.publishedVersion && P.publishedVersion === (viewing || latest) ? "Published ✓" : `Publish v${viewing || latest || ""}`;
+  $("#publishBtn").disabled = !latest;
+  $("#sendBtn").textContent = latest ? "Update site" : "Generate site";
+
+  $("#chat").innerHTML = P.chat.length ? P.chat.map((m) => `<div class="msg"><div class="meta"><span>You</span><a href="#" onclick="show(${m.version});render();return false">v${m.version}</a></div>${esc(m.text)}</div>`).join("")
+    : `<div class="muted">Tell the AI what to build. Your brief is included automatically.<br><br>Tip: be specific about sections, tone, colors and calls to action.</div>`;
+  $("#chat").scrollTop = 1e9;
+  const chips = latest ? ["Make it more premium and modern","Add a testimonials section","Add an FAQ section","Change the color scheme","Improve mobile layout","Add a pricing section","Make the hero more eye-catching"]
+    : ["Build a one-page site from the brief","Build a multi-section site with services, about, testimonials and contact form"];
+  $("#chips").innerHTML = chips.map((c) => `<button>${c}</button>`).join("");
+  $("#chips").querySelectorAll("button").forEach((b) => b.onclick = () => { $("#prompt").value = b.textContent; $("#prompt").focus(); });
+
+  $("#versions").innerHTML = [...P.versions].reverse().map((v) => `<div class="v">
+      <b class="mono">v${v.n}</b><span class="note" title="${esc(v.note)}">${esc(v.note)}</span>
+      ${v.n === P.publishedVersion ? '<span class="pill live">live</span>' : ""}
+      <button class="small" onclick="show(${v.n});render()">View</button>
+      <button class="small" onclick="restore(${v.n})">Restore</button>
+      <a class="btn small" href="/api/projects/${id}/versions/${v.n}/html?download=1">⬇</a></div>`).join("") || `<div class="muted">No versions yet.</div>`;
+
+  const h = P.hosting;
+  $("#slug").value = P.slug;
+  $("#urls").innerHTML = [h.subdomainUrl, h.pathUrl].filter(Boolean).map((u) => `<div><a target="_blank" href="${esc(u)}">${esc(u)}</a></div>`).join("");
+  $("#domains").value = P.customDomains.join("\n");
+  document.querySelectorAll(".dnsTarget").forEach((el) => el.textContent = h.dnsTarget);
+  const liveUrl = h.customUrls[0] || h.subdomainUrl || h.pathUrl;
+  $("#pubState").innerHTML = P.publishedVersion
+    ? `<b style="color:var(--ok)">● Live</b>, serving v${P.publishedVersion}<br><a target="_blank" href="${esc(liveUrl)}">${esc(liveUrl)}</a>
+       <div class="row" style="margin-top:8px"><button class="small" onclick="copy('${esc(liveUrl)}')">Copy link</button><button class="small danger" onclick="unpublish()">Unpublish</button></div>`
+    : `<b>Not published.</b> <span class="muted">Click Publish (top right) to put the current version live.</span>`;
+  $("#fName").value = P.name; $("#fClient").value = P.client; $("#fBrief").value = P.brief;
+}
+
+async function load() { P = await api(`/api/projects/${id}`); render(); renderSkills(); }
+
+let SKILLS = [];
+async function renderSkills() {
+  SKILLS = await api("/api/skills");
+  const on = new Set(P.skillIds || []);
+  const active = SKILLS.filter((k) => on.has(k.id));
+  $("#skillSummary").textContent = active.length ? active.map((k) => k.name).join(", ") : "none";
+  $("#skillPicker").innerHTML = SKILLS.length
+    ? SKILLS.map((k) => `<label style="display:flex;gap:8px;align-items:flex-start;color:var(--text);margin:4px 0"><input type="checkbox" style="width:auto;margin-top:3px" value="${k.id}" ${on.has(k.id) ? "checked" : ""}><span><b>${esc(k.name)}</b><br><span class="muted">${esc(k.description || "")}</span></span></label>`).join("")
+    : `<span class="muted">No skills yet. Add them from the dashboard (✦ Design skills).</span>`;
+  $("#skillPicker").querySelectorAll("input").forEach((cb) => cb.onchange = async () => {
+    const ids = [...$("#skillPicker").querySelectorAll("input:checked")].map((x) => x.value);
+    P = await api(`/api/projects/${id}`, { method: "PATCH", body: { skillIds: ids } });
+    renderSkills(); toast("Skills updated: applies to the next generation");
+  });
+}
+$("#skillToggle").onclick = (e) => { e.preventDefault(); const el = $("#skillPicker"); el.style.display = el.style.display === "none" ? "block" : "none"; };
+
+// ---- AI generation (streamed) ----
+async function generate() {
+  const prompt = $("#prompt").value.trim();
+  if (!prompt || ctrl) return;
+  ctrl = new AbortController();
+  $("#sendBtn").disabled = true; $("#stopBtn").style.display = "";
+  let buf = "", lastPaint = 0, started = Date.now();
+  const tick = setInterval(() => {
+    $("#status").innerHTML = `<span class="spinner"></span> ${buf ? "Writing site" : "Designing"}… ${Math.round((Date.now()-started)/1000)}s · ${(buf.length/1024).toFixed(1)} KB`;
+  }, 250);
+  try {
+    const r = await fetch(`/api/projects/${id}/generate`, { method: "POST", headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({ prompt, baseVersion: viewing }), signal: ctrl.signal });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+    const reader = r.body.getReader(), dec = new TextDecoder(); let pending = "";
+    while (true) {
+      const { value, done } = await reader.read(); if (done) break;
+      pending += dec.decode(value, { stream: true });
+      const parts = pending.split("\n\n"); pending = parts.pop();
+      for (const part of parts) {
+        if (!part.startsWith("data: ")) continue;
+        const ev = JSON.parse(part.slice(6));
+        if (ev.t === "delta") {
+          buf += ev.d;
+          if (Date.now() - lastPaint > 1500) { // live-paint the partial page
+            lastPaint = Date.now();
+            const s = buf.search(/<!DOCTYPE html|<html/i);
+            if (s >= 0) $("#frame").srcdoc = buf.slice(s);
+          }
+        } else if (ev.t === "done") {
+          $("#prompt").value = "";
+          await load(); show(ev.version); render();
+          toast(ev.truncated ? `v${ev.version} saved (output was cut off: ask the AI to finish it)` : `v${ev.version} ready`);
+        } else if (ev.t === "error") throw new Error(ev.error);
+      }
+    }
+  } catch (e) {
+    if (e.name !== "AbortError") alert(e.message);
+    show(viewing);
+  } finally {
+    clearInterval(tick); ctrl = null;
+    $("#status").textContent = ""; $("#sendBtn").disabled = false; $("#stopBtn").style.display = "none";
+  }
+}
+$("#sendBtn").onclick = generate;
+$("#stopBtn").onclick = () => ctrl?.abort();
+$("#prompt").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) generate(); };
+
+// ---- actions ----
+async function restore(n) { const { version } = await api(`/api/projects/${id}/restore`, { method: "POST", body: { version: n } }); await load(); show(version); render(); toast(`Restored as v${version}`); }
+async function unpublish() { if (!confirm("Take this site offline?")) return; await api(`/api/projects/${id}/unpublish`, { method: "POST" }); await load(); toast("Unpublished"); }
+function copy(t) { navigator.clipboard.writeText(t); toast("Copied"); }
+$("#publishBtn").onclick = async () => {
+  const version = viewing || P.versions.at(-1)?.n;
+  try { P = await api(`/api/projects/${id}/publish`, { method: "POST", body: { version } }); render(); toast(`v${version} is live`); }
+  catch (e) { alert(e.message); }
+};
+async function loadCode() { const n = viewing || P.versions.at(-1)?.n; $("#code").value = n ? await (await fetch(`/api/projects/${id}/versions/${n}/html`)).text() : ""; }
+$("#saveCode").onclick = async () => { try { const { version } = await api(`/api/projects/${id}/html`, { method: "PUT", body: { html: $("#code").value } }); await load(); show(version); render(); toast(`Saved v${version}`); } catch (e) { alert(e.message); } };
+async function patch(body, msg) { try { P = await api(`/api/projects/${id}`, { method: "PATCH", body }); render(); toast(msg); } catch (e) { alert(e.message); } }
+$("#saveSlug").onclick = () => patch({ slug: $("#slug").value }, "Address saved");
+$("#saveDomains").onclick = () => patch({ customDomains: $("#domains").value.split(/\s+/).filter(Boolean) }, "Domains saved");
+$("#saveDetails").onclick = () => patch({ name: $("#fName").value, client: $("#fClient").value, brief: $("#fBrief").value }, "Details saved");
+$("#delBtn").onclick = async () => { if (prompt(`Type ${P.slug} to permanently delete this site`) !== P.slug) return; await api(`/api/projects/${id}`, { method: "DELETE" }); location.href = "/"; };
+async function loadLeads() {
+  const leads = await api(`/api/projects/${id}/forms`);
+  $("#leads").innerHTML = leads.length ? leads.map((l) => `<div class="lead"><div class="muted" style="font-size:11px">${new Date(l.at).toLocaleString()}</div><dl>${Object.entries(l.data).map(([k,v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl></div>`).join("")
+    : `<div class="muted">No submissions yet.</div>`;
+}
+
+load().then(() => {
+  show(P.versions.at(-1)?.n); render();
+  if (new URLSearchParams(location.search).has("build") && !P.versions.length) {
+    $("#prompt").value = "Build a complete, beautiful website for this business based on the brief.";
+    history.replaceState(null, "", location.pathname);
+    generate();
+  }
+});
+</script>
+</body></html>
