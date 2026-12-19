@@ -249,8 +249,9 @@ Output rules (strict):
 - Reply with ONE complete HTML document and nothing else: no explanation, no markdown fences.
 - Start with <!DOCTYPE html> and end with </html>.
 - Everything in one file: CSS in a <style> tag, JS in a <script> tag. No build step.
-- Allowed external resources: Google Fonts, and images from https://picsum.photos/seed/<word>/<w>/<h> (use descriptive seed words) unless the user gives image URLs.
+- Allowed external resources: Google Fonts, and images from https://picsum.photos/seed/<word>/<w>/<h> (use descriptive seed words) unless the user gives image URLs. On every <img> add data-kw with 1-3 comma-separated English keywords for what the photo should show (e.g. data-kw="sourdough,bread"), and a descriptive alt.
 - Fully responsive (mobile first), accessible (semantic HTML, alt text, contrast), fast.
+- Phones are the most important screen (360-430px wide). Nothing may be wider than the screen: no fixed widths over 100%, use flex-wrap, min-width:0 and max-width:100%. On small screens the header shows only the logo and a menu button (hide other header buttons/links until a wider breakpoint), long words and emails wrap, grids become one column.
 - Include proper <title>, meta description, Open Graph tags and a favicon (inline SVG data URI).
 - Use smooth scrolling, tasteful hover states, and subtle animations. Avoid generic template look: pick a distinctive palette and type pairing that suits the business.
 - Write realistic, specific copy for the business (no lorem ipsum). Use placeholders like "(555) 123-4567" only when real details are not given.
@@ -460,6 +461,46 @@ function formScript() {
   const target = email ? `https://formsubmit.co/ajax/${encodeURIComponent(email)}` : "";
   return `<script>(function(){var T=${JSON.stringify(target)};document.addEventListener("submit",async function(e){var f=e.target;if(!(f instanceof HTMLFormElement)||f.getAttribute("action"))return;e.preventDefault();var b=f.querySelector("[type=submit],button:not([type])");if(b)b.disabled=true;var d={};new FormData(f).forEach(function(v,k){d[k]=String(v)});d._subject="New message from "+document.title;try{if(T){var r=await fetch(T,{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify(d)});if(!r.ok)throw 0}f.innerHTML='<div style="padding:1.5rem;text-align:center;font:inherit"><strong>Thank you!</strong><br>We received your message and will be in touch soon.</div>'}catch(_){if(b)b.disabled=false;alert("Sorry, something went wrong. Please try again.")}})})();<\/script>`;
 }
+// Safety net added to every site: no sideways scrolling on phones, and pictures that never stay blank.
+const SAFE_HEAD = `<style id="forge-safe">html,body{max-width:100%;overflow-x:hidden;overflow-x:clip}img,video,iframe{max-width:100%}</style>
+<script id="forge-img">(function(){function h(s){for(var i=0,x=0;i<s.length;i++)x=(x*31+s.charCodeAt(i))|0;return Math.abs(x)}
+function svg(i){var t=(i.alt||"").replace(/[<&>"]/g,"");if(t.length>34)t=t.slice(0,t.lastIndexOf(" ",34)>0?t.lastIndexOf(" ",34):34);var c=["#c79a6b","#8a6cff","#3aa6a0","#e0806a","#5b7cfa"][h(t)%5];return"data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="'+c+'"/><stop offset="1" stop-color="#1d1d27"/></linearGradient></defs><rect width="800" height="600" fill="url(#g)"/><text x="400" y="310" font-family="sans-serif" font-size="34" fill="rgba(255,255,255,.85)" text-anchor="middle">'+t+'</text></svg>')}
+function fix(i){if(!i||i.tagName!=="IMG"||i.dataset.ff==="2")return;var m=i.src.match(/picsum\\.photos\\/seed\\/([^\\/]+)\\/(\\d+)\\/(\\d+)/);var kw=(i.dataset.kw||(m&&m[1])||i.alt||"business").toLowerCase().replace(/[^a-z0-9,]+/g,",").replace(/^,|,$/g,"")||"business";
+if(i.dataset.ff!=="1"){i.dataset.ff="1";var w=m?m[2]:800,ht=m?m[3]:600;i.src="https://loremflickr.com/"+w+"/"+ht+"/"+kw+"?lock="+(h(kw)%1000)}else{i.dataset.ff="2";i.src=svg(i)}}
+document.addEventListener("error",function(e){fix(e.target)},true);
+function sweep(){[].forEach.call(document.images,function(i){if(i.complete&&!i.naturalWidth&&i.src)fix(i)})}
+document.addEventListener("DOMContentLoaded",function(){sweep();setTimeout(function(){[].forEach.call(document.images,function(i){if(!i.complete||!i.naturalWidth)fix(i)})},9000)});})();<\/script>`;
+function finalize(html) {
+  if (!html || html.includes('id="forge-safe"')) return html;
+  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + SAFE_HEAD) : SAFE_HEAD + html;
+}
+// Lay the page out at phone width (scripts off) and list what sticks out past the right edge.
+function phoneOverflow(html) {
+  return new Promise((resolve) => {
+    const f = document.createElement("iframe");
+    f.setAttribute("sandbox", "allow-same-origin");
+    f.style.cssText = "position:fixed;left:-9999px;top:0;width:390px;height:800px;border:0;visibility:hidden";
+    const done = (v) => { clearTimeout(t); f.remove(); resolve(v); };
+    const t = setTimeout(() => done([]), 8000);
+    f.onload = () => setTimeout(() => {
+      try {
+        const d = f.contentDocument, W = d.documentElement.clientWidth, out = new Set();
+        for (const e of d.body.querySelectorAll("*")) {
+          const r = e.getBoundingClientRect();
+          if (r.width === 0 || r.right <= W + 2 || r.left >= W) continue;
+          let a = e, skip = false;
+          while (a && a !== d.body) { const cs = getComputedStyle(a); if (cs.position === "fixed" || cs.display === "none" || cs.visibility === "hidden") { skip = true; break; } a = a.parentElement; }
+          if (skip) continue;
+          out.add(`${e.tagName.toLowerCase()}${e.className && typeof e.className === "string" ? "." + e.className.trim().split(/\s+/).join(".") : ""} (${Math.round(r.right)}px)`);
+          if (out.size >= 8) break;
+        }
+        done([...out]);
+      } catch { done([]); }
+    }, 300);
+    document.body.appendChild(f);
+    f.srcdoc = html.replace(/<script[\s\S]*?<\/script>/gi, "");
+  });
+}
 function withForms(html) {
   const s = formScript();
   return /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, s + "</body>") : html + s;
@@ -469,7 +510,7 @@ async function publish(p, n) {
   const repo = SITE_PREFIX + p.slug;
   const html = await getVersion(p, n);
   await ensureRepo(repo, false, `Website: ${p.name} (built with Forge)`);
-  await putFile(repo, "index.html", withForms(html), `Publish ${p.name} v${n}`);
+  await putFile(repo, "index.html", withForms(finalize(html)), `Publish ${p.name} v${n}`);
   if (p.domain) await putFile(repo, "CNAME", p.domain + "\n", "Custom domain");
   else await deleteFile(repo, "CNAME", "Remove custom domain");
   try { await gh("POST", `/repos/${o}/${repo}/pages`, { source: { branch: "main", path: "/" } }); }
@@ -630,7 +671,7 @@ async function viewEditor(id) {
   async function show(n) {
     viewing = n;
     $("#viewing").textContent = n ? `v${n}${n === p.publishedVersion ? " (live)" : ""}` : "";
-    frame.srcdoc = n ? await getVersion(p, n) : `<div style="font:16px system-ui;color:#888;display:grid;place-items:center;height:95vh">Your site will appear here.</div>`;
+    frame.srcdoc = n ? finalize(await getVersion(p, n)) : `<div style="font:16px system-ui;color:#888;display:grid;place-items:center;height:95vh">Your site will appear here.</div>`;
     renderTop();
   }
   function renderTop() {
@@ -719,10 +760,20 @@ async function viewEditor(id) {
         size = t.length;
         if (Date.now() - lastPaint > 1500) { lastPaint = Date.now(); const s = t.search(/<!DOCTYPE html|<html/i); if (s >= 0) frame.srcdoc = t.slice(s); }
       } });
-      const n = await addVersion(p, html, request);
+      let n = await addVersion(p, html, request);
       p.chat.push({ text: request, version: n, at: new Date().toISOString() }); p.chat = p.chat.slice(-50);
       await saveProject(p);
       await show(n);
+      // Phone check: if something is wider than a phone screen, fix it automatically (once).
+      const wide = truncated ? [] : await phoneOverflow(html);
+      if (wide.length) {
+        size = 0; note = "Fixing the phone layout"; frame.srcdoc = finalize(html);
+        const fixReq = `Fix the phone layout. At 390px wide these elements stick out past the right edge of the screen: ${wide.join(", ")}. Make everything fit the screen width: on small screens the header shows only the logo and a working menu button (hide other header buttons until a wider breakpoint), use flex-wrap, min-width:0 and max-width:100%, and let long text wrap. Change nothing else about the design or content.`;
+        try {
+          const fixed = await generate({ p, currentHtml: html, request: fixReq, signal: ctrl.signal, onStatus: (m) => { note = m; }, onText: (t) => { size = t.length; } });
+          if (!fixed.truncated) { n = await addVersion(p, fixed.html, "Fixed phone layout"); await show(n); }
+        } catch (e) { if (e.name === "AbortError") throw e; /* keep the first version */ }
+      }
       toast(truncated ? `v${n} saved, but it was cut off. Ask the AI to finish it.` : `v${n} ready`);
     } catch (e) {
       if (e.name !== "AbortError") alert(e.message);
