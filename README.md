@@ -15,22 +15,33 @@ Describe a client's business, and Claude builds the website. You refine it by ch
 
 ---
 
-## Put it online in ~10 minutes (Render, no server to manage)
+## Put it online for FREE (no card)
 
-You get a permanent address like `https://forge-abc1.onrender.com`. You build sites there from any browser, and you send clients links like `https://forge-abc1.onrender.com/s/bellas-bakery`.
+How the free setup works:
+- **Forge runs on Render's free plan.** That's your builder. It sleeps when unused and takes ~1 minute to wake up.
+- **Client sites are published to GitHub Pages** (free, always on, fast): `https://<your-username>.github.io/site-<client>/`. That's the link you send clients.
+- **All your projects are backed up to a private GitHub repo** (`forge-data`), so nothing is lost when the free server restarts.
 
-1. Create a free account at https://render.com and sign in with GitHub.
-2. Click **New → Blueprint**, pick this repository, and click **Apply**. Render reads `render.yaml`.
-3. Fill in the two secret values it asks for:
-   - `ADMIN_PASSWORD`: the password you'll use to log in
-   - `GEMINI_API_KEY`: a free key from https://aistudio.google.com/apikey (or change `AI_PROVIDER` and add a Claude or Kimi key instead)
-4. Wait for the deploy to finish (about 3–5 minutes), then open the URL Render shows and log in.
-5. Build a site, click **Publish**, then **Publish tab → Copy link**, and send that link to your client.
+### Step 1: three keys
+1. **GitHub token** (lets Forge publish sites and save backups):
+   GitHub → profile picture → **Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic)**.
+   Note: `forge`, Expiration: **No expiration**, tick the **`repo`** box, then **Generate token**. Copy it (starts with `ghp_`).
+2. **Free AI key**: https://aistudio.google.com/apikey, then **Create API key**.
+3. **Admin password**: make one up. You'll log in to Forge with it.
 
-Cost: the blueprint uses Render's Starter plan (about $7/month), because the free plan has no permanent disk and would lose your sites on every restart.
-Later, you can point your own domain at it (Render → Settings → Custom Domains) and attach clients' domains the same way.
+### Step 2: deploy
+1. Open https://dashboard.render.com/select-repo?type=blueprint (sign up with GitHub, no card needed for the free plan).
+2. Pick **forge-site-builder**, then **Connect**.
+3. Fill in `ADMIN_PASSWORD`, `FORGE_GITHUB_TOKEN` (the `ghp_` token), and `GEMINI_API_KEY`, then tap **Apply**.
+4. Wait ~5 minutes and open the link Render shows (`https://forge-xxxx.onrender.com`).
 
-**Railway alternative:** New Project → Deploy from GitHub repo, then add a Volume mounted at `/data` and set the same variables (plus a long random `SESSION_SECRET`).
+### Step 3: show a client
+Build a site, tap **Publish**, then **Publish tab → Copy link**. Send the `github.io` link to your client. The first publish of a new site can take 1–2 minutes to go live.
+
+### When a client approves (charging e.g. $50/month)
+Add their domain in **Publish → Client's own domain** (main domain first, e.g. `bellasbakery.com`) and tap **Publish** again. Then at their registrar, set `www` as a CNAME to `<your-username>.github.io` and point `@` at GitHub's four A records (shown in the editor). HTTPS is automatic and hosting stays free for you.
+
+Want Forge itself always on (no 1-minute wake-up)? Switch the Render service to the Starter plan (~$7/month) in its settings. Nothing else changes.
 
 ---
 
@@ -112,6 +123,7 @@ The Dockerfile works as-is. Mount a persistent volume at `/data` and set the env
 
 | Variable | Purpose |
 |---|---|
+| `FORGE_GITHUB_TOKEN` | GitHub token (classic, `repo` scope): publishes client sites to GitHub Pages and backs up all data to a private `forge-data` repo |
 | `AI_PROVIDER` | `claude` (default), `kimi`, `gemini`, `openrouter`, `ollama`, or `openai-compatible` |
 | `ANTHROPIC_API_KEY` | Claude API key (when using Claude) |
 | `MOONSHOT_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY` | Key for the chosen provider |
@@ -132,6 +144,7 @@ Cost: each generation or edit is roughly one full page of HTML output, typically
 server.js         routes: admin, API, hosting by domain, forms, Caddy TLS check
 lib/ai.js         AI prompt + streaming generation (Claude, Kimi, or OpenAI-compatible)
 lib/store.js      file-based storage (data/projects/<id>/…, data/skills/)
+lib/github.js     GitHub Pages publishing + data backup
 lib/skills.js     import SKILL.md files from GitHub, load skills/ folder
 skills/           built-in design skills (loaded at startup)
 lib/auth.js       password login, signed cookie

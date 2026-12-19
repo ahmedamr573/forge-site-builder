@@ -1,12 +1,22 @@
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import * as store from "./lib/store.js";
+import * as github from "./lib/github.js";
 import { generateSite, aiKeyConfigured, PROVIDER, MODEL } from "./lib/ai.js";
 import { fetchSkill, parseSkill, loadBundledSkills } from "./lib/skills.js";
 import { checkPassword, setSession, clearSession, requireAuth } from "./lib/auth.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = path.resolve(process.env.DATA_DIR || "./data");
+const FORGE_URL = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "").replace(/\/$/, "");
+
+// Restore data from the GitHub backup BEFORE the store loads it (free hosts have no permanent disk)
+if (github.enabled) {
+  try { await github.restoreData(DATA_DIR); console.log("Restored data from GitHub backup"); }
+  catch (e) { console.error("GitHub restore failed:", e.message); process.exit(1); }
+}
+const store = await import("./lib/store.js");
+store.onChange(github.scheduleBackup);
 const PORT = Number(process.env.PORT || 3000);
 const APP_HOST = (process.env.APP_HOST || "").toLowerCase();       // e.g. app.youragency.com
 const BASE_DOMAIN = (process.env.BASE_DOMAIN || "").toLowerCase(); // e.g. youragency.com -> <slug>.youragency.com
@@ -19,10 +29,10 @@ app.set("trust proxy", true);
 app.disable("x-powered-by");
 
 // ---------- helpers ----------
-const FORM_SCRIPT = (slug) => `<script>(function(){document.addEventListener("submit",async function(e){var f=e.target;if(!(f instanceof HTMLFormElement)||f.getAttribute("action"))return;e.preventDefault();var b=f.querySelector("[type=submit],button:not([type])");if(b)b.disabled=true;var d={};new FormData(f).forEach(function(v,k){d[k]=String(v)});try{var r=await fetch("/__forms/${slug}",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(d)});if(!r.ok)throw 0;f.innerHTML='<div style="padding:1.5rem;text-align:center;font:inherit"><strong>Thank you!</strong><br>We received your message and will be in touch soon.</div>'}catch(_){if(b)b.disabled=false;alert("Sorry, something went wrong. Please try again.")}})})();</script>`;
+const FORM_SCRIPT = (slug, base = "") => `<script>(function(){document.addEventListener("submit",async function(e){var f=e.target;if(!(f instanceof HTMLFormElement)||f.getAttribute("action"))return;e.preventDefault();var b=f.querySelector("[type=submit],button:not([type])");if(b)b.disabled=true;var d={};new FormData(f).forEach(function(v,k){d[k]=String(v)});try{var r=await fetch("${base}/__forms/${slug}",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(d)});if(!r.ok)throw 0;f.innerHTML='<div style="padding:1.5rem;text-align:center;font:inherit"><strong>Thank you!</strong><br>We received your message and will be in touch soon.</div>'}catch(_){if(b)b.disabled=false;alert("Sorry, something went wrong. Please try again.")}})})();</script>`;
 
-function withFormHandler(html, slug) {
-  const s = FORM_SCRIPT(slug);
+function withFormHandler(html, slug, base = "") {
+  const s = FORM_SCRIPT(slug, base);
   return /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, s + "</body>") : html + s;
 }
 
@@ -33,6 +43,9 @@ function hostingInfo(p, req) {
     subdomainUrl: BASE_DOMAIN ? `https://${p.slug}.${BASE_DOMAIN}` : null,
     customUrls: p.customDomains.map((d) => `https://${d}`),
     dnsTarget: APP_HOST || req.get("host"),
+    github: github.enabled,
+    githubHost: github.ownerSync() ? `${github.ownerSync().toLowerCase()}.github.io` : null,
+    pagesUrl: p.publishedVersion ? p.pagesUrl || null : null,
   };
 }
 
@@ -230,16 +243,27 @@ app.post("/api/projects/:id/restore", (req, res) => {
   res.json({ version: store.addVersion(p.id, html, `Restored v${req.body.version}`) });
 });
 
-app.post("/api/projects/:id/publish", (req, res) => {
+app.post("/api/projects/:id/publish", async (req, res) => {
   const p = getP(req, res); if (!p) return;
   const version = Number(req.body?.version) || p.versions.at(-1)?.n;
   if (!version || !store.getVersionHtml(p.id, version)) return res.status(400).json({ error: "Nothing to publish yet" });
-  const updated = store.updateProject(p.id, { publishedVersion: version, publishedAt: new Date().toISOString() });
-  res.json({ ...updated, hosting: hostingInfo(updated, req) });
+  let pagesUrl = p.pagesUrl || null, warning = null;
+  if (github.enabled) {
+    try {
+      const html = withFormHandler(store.getVersionHtml(p.id, version), p.slug, FORGE_URL || `${req.protocol}://${req.get("host")}`);
+      pagesUrl = await github.publishToPages({ slug: p.slug, html, name: p.name, domain: p.customDomains[0] });
+    } catch (e) {
+      console.error("GitHub Pages publish failed:", e.message);
+      warning = `Published here, but GitHub Pages failed: ${e.message}`;
+    }
+  }
+  const updated = store.updateProject(p.id, { publishedVersion: version, publishedAt: new Date().toISOString(), pagesUrl });
+  res.json({ ...updated, hosting: hostingInfo(updated, req), warning });
 });
 
-app.post("/api/projects/:id/unpublish", (req, res) => {
+app.post("/api/projects/:id/unpublish", async (req, res) => {
   const p = getP(req, res); if (!p) return;
+  if (github.enabled && p.pagesUrl) await github.takeDownFromPages({ slug: p.slug }).catch((e) => console.error("takedown failed:", e.message));
   res.json(store.updateProject(p.id, { publishedVersion: null }));
 });
 
@@ -285,9 +309,13 @@ app.get("/api/projects/:id/forms", (req, res) => {
   res.json(store.getFormSubmissions(p.id));
 });
 
+// Save the latest backup before the host stops the server
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, async () => { await github.flushBackup(); process.exit(0); });
+
 app.listen(PORT, () => {
   console.log(`Forge running on http://localhost:${PORT}`);
   if (!process.env.ADMIN_PASSWORD) console.warn("WARNING: set ADMIN_PASSWORD or you can't log in.");
   console.log(`AI: ${PROVIDER} / ${MODEL} · ${bundledCount} built-in skill(s) loaded from skills/`);
+  console.log(github.enabled ? "GitHub: publishing to GitHub Pages + backing up data" : "GitHub: off (set FORGE_GITHUB_TOKEN to enable free hosting + backups)");
   if (!aiKeyConfigured()) console.warn("WARNING: no API key set for the AI provider; generation will fail.");
 });

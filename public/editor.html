@@ -51,7 +51,15 @@
       <label>Custom domains (one per line), e.g. bellasbakery.com and www.bellasbakery.com</label>
       <textarea id="domains" rows="3" class="mono"></textarea>
       <div class="row" style="margin-top:8px"><span class="grow"></span><button id="saveDomains">Save domains</button></div>
-      <div class="box2" style="font-size:13px">
+      <div class="box2" style="font-size:13px;display:none" id="dnsGithub">
+        <strong>DNS setup (GitHub Pages hosting)</strong>. Put the main domain first in the list above, then click Publish again. At the client's registrar:
+        <ul style="padding-left:18px;margin:8px 0">
+          <li><code>www</code>: <b>CNAME</b> to <code id="ghHost"></code></li>
+          <li><code>@</code>: four <b>A</b> records: <code>185.199.108.153</code>, <code>185.199.109.153</code>, <code>185.199.110.153</code>, <code>185.199.111.153</code></li>
+        </ul>
+        <span class="muted">GitHub issues the HTTPS certificate automatically (can take up to an hour after DNS is set).</span>
+      </div>
+      <div class="box2" style="font-size:13px" id="dnsServer">
         <strong>DNS setup for the client's domain</strong> (at their registrar: GoDaddy, Namecheap, Cloudflare…)
         <ul style="padding-left:18px;margin:8px 0">
           <li><code>www</code>: <b>CNAME</b> to <code class="dnsTarget"></code></li>
@@ -149,9 +157,12 @@ function render() {
   $("#urls").innerHTML = [h.subdomainUrl, h.pathUrl].filter(Boolean).map((u) => `<div><a target="_blank" href="${esc(u)}">${esc(u)}</a></div>`).join("");
   $("#domains").value = P.customDomains.join("\n");
   document.querySelectorAll(".dnsTarget").forEach((el) => el.textContent = h.dnsTarget);
-  const liveUrl = h.customUrls[0] || h.subdomainUrl || h.pathUrl;
+  $("#dnsGithub").style.display = h.github ? "" : "none"; $("#dnsServer").style.display = h.github ? "none" : "";
+  $("#ghHost").textContent = h.githubHost || "<your-username>.github.io";
+  const liveUrl = h.pagesUrl || h.customUrls[0] || h.subdomainUrl || h.pathUrl;
   $("#pubState").innerHTML = P.publishedVersion
     ? `<b style="color:var(--ok)">● Live</b>, serving v${P.publishedVersion}<br><a target="_blank" href="${esc(liveUrl)}">${esc(liveUrl)}</a>
+       ${h.pagesUrl ? `<div class="muted" style="font-size:12px;margin-top:4px">Hosted free on GitHub Pages. A new site can take 1–2 minutes to appear the first time.</div>` : ""}
        <div class="row" style="margin-top:8px"><button class="small" onclick="copy('${esc(liveUrl)}')">Copy link</button><button class="small danger" onclick="unpublish()">Unpublish</button></div>`
     : `<b>Not published.</b> <span class="muted">Click Publish (top right) to put the current version live.</span>`;
   $("#fName").value = P.name; $("#fClient").value = P.client; $("#fBrief").value = P.brief;
@@ -230,8 +241,9 @@ async function unpublish() { if (!confirm("Take this site offline?")) return; aw
 function copy(t) { navigator.clipboard.writeText(t); toast("Copied"); }
 $("#publishBtn").onclick = async () => {
   const version = viewing || P.versions.at(-1)?.n;
-  try { P = await api(`/api/projects/${id}/publish`, { method: "POST", body: { version } }); render(); toast(`v${version} is live`); }
-  catch (e) { alert(e.message); }
+  $("#publishBtn").disabled = true; $("#publishBtn").textContent = "Publishing…";
+  try { P = await api(`/api/projects/${id}/publish`, { method: "POST", body: { version } }); render(); if (P.warning) alert(P.warning); else toast(`v${version} is live`); }
+  catch (e) { alert(e.message); render(); }
 };
 async function loadCode() { const n = viewing || P.versions.at(-1)?.n; $("#code").value = n ? await (await fetch(`/api/projects/${id}/versions/${n}/html`)).text() : ""; }
 $("#saveCode").onclick = async () => { try { const { version } = await api(`/api/projects/${id}/html`, { method: "PUT", body: { html: $("#code").value } }); await load(); show(version); render(); toast(`Saved v${version}`); } catch (e) { alert(e.message); } };

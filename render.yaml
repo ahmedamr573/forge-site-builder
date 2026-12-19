@@ -1,19 +1,19 @@
-# Render Blueprint: one-click deploy. A persistent disk keeps your sites, versions and leads.
+# Render Blueprint: one-click deploy on the FREE plan (no card needed).
+# Client sites are published to GitHub Pages (free, always on) and all Forge data
+# is backed up to a private GitHub repo, so nothing is lost when the free server restarts.
 services:
   - type: web
     name: forge
     runtime: docker
-    plan: starter
+    plan: free
     healthCheckPath: /healthz
-    disk:
-      name: forge-data
-      mountPath: /data
-      sizeGB: 1
     envVars:
       - key: ADMIN_PASSWORD
         sync: false
       - key: SESSION_SECRET
         generateValue: true
+      - key: FORGE_GITHUB_TOKEN
+        sync: false
       - key: AI_PROVIDER
         value: gemini
       - key: GEMINI_API_KEY
