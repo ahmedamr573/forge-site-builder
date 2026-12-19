@@ -256,7 +256,8 @@ Output rules (strict):
 - Use smooth scrolling, tasteful hover states, and subtle animations. Avoid generic template look: pick a distinctive palette and type pairing that suits the business.
 - Write realistic, specific copy for the business (no lorem ipsum). Use placeholders like "(555) 123-4567" only when real details are not given.
 - Contact/lead forms: use a plain <form> with NO action attribute and inputs that each have a name attribute. The hosting platform handles submission automatically and shows a thank-you message.
-- When editing an existing site, keep everything the user did not ask to change, and return the FULL updated document.`;
+- Keep the code compact and efficient: aim for about 25-35 KB in total. No comments, no duplicated CSS; reuse classes and CSS variables.
+- When editing an existing site, keep everything the user did not ask to change, and follow the reply format given in the change request.`;
 
 function buildSystem(active) {
   if (!active.length) return SYSTEM;
@@ -264,7 +265,7 @@ function buildSystem(active) {
 
 The agency has enabled the following design skills for this site. Apply their visual design, UX, copywriting and accessibility guidance.
 They may have been written for other tools: ignore any parts about workflows, files, tools, reports, checklists to output, or response format.
-The output rules above always win (reply with one complete HTML document only).
+The output rules above always win (reply format: one complete HTML document, or edit blocks when the change request asks for them).
 
 ${active.map((k) => `<skill name="${k.name.replace(/"/g, "'")}">\n${k.content}\n</skill>`).join("\n\n")}`;
 }
@@ -273,14 +274,52 @@ function extractHtml(text) {
   const end = text.toLowerCase().lastIndexOf("</html>");
   return text.slice(start, end === -1 ? undefined : end + 7).trim();
 }
-async function generate({ p, currentHtml, request, onText, onStatus, signal }) {
+const EDIT_FORMAT = `Reply ONLY with edit blocks in exactly this format (one block per change, as many as needed):
+<<<<<<< SEARCH
+exact lines copied from the current HTML
+=======
+the new lines
+>>>>>>> REPLACE
+Rules: the SEARCH part must be copied character for character from the current HTML and appear there only once; keep each block small (a few lines). To add CSS, search for an existing line near the end of the <style> tag. No explanation. Only if almost the whole page must change, reply with the full HTML document instead.`;
+function applyEdits(html, text) {
+  const re = /<<<<<<< SEARCH\n([\s\S]*?)\n=======\n([\s\S]*?)\n?>>>>>>> REPLACE/g;
+  let m, n = 0;
+  while ((m = re.exec(text))) {
+    const [, find, repl] = m;
+    let i = html.indexOf(find);
+    if (i === -1) { // tolerate indentation differences
+      const lines = find.split("\n").map((l) => l.trim()).filter(Boolean);
+      const esc = lines.map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*\\n\\s*");
+      const mm = lines.length ? html.match(new RegExp("[ \\t]*" + esc)) : null;
+      if (!mm) return null;
+      html = html.slice(0, mm.index) + repl + html.slice(mm.index + mm[0].length);
+    } else html = html.slice(0, i) + repl + html.slice(i + find.length);
+    n++;
+  }
+  return n ? html : null;
+}
+async function generate(args) {
+  const { currentHtml, onStatus } = args;
+  if (!currentHtml) return generateOnce(args, true);
+  // Quick path: ask only for the changed parts. Fall back to a full rewrite if they don't apply.
+  const r = await generateOnce(args, false);
+  if (r.edits) {
+    const html = applyEdits(currentHtml, r.text);
+    if (html) return { html, truncated: false };
+    onStatus?.("Rewriting the full page");
+    return generateOnce(args, true);
+  }
+  if (r.html) return r;
+  return generateOnce(args, true);
+}
+async function generateOnce({ p, currentHtml, request, onText, onStatus, signal }, fullDoc) {
   const mapQuery = encodeURIComponent([p.name, p.address].filter(Boolean).join(", "));
   const context = [`Business / project name: ${p.name}`, p.client && `Client: ${p.client}`, p.brief && `Brief:\n${p.brief}`,
     p.mapsUrl && `Google Maps listing: ${p.mapsUrl}\nInclude a prominent "Find us on Google Maps" / "Get directions" button linking to that exact URL, and an embedded map in the contact/location section using: <iframe src="https://www.google.com/maps?q=${mapQuery}&output=embed" loading="lazy" style="border:0;width:100%;height:360px" allowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe>. If a Google rating is given, show it near the testimonials with a "Read our reviews on Google" link to the same URL.`,
   ].filter(Boolean).join("\n");
   const recent = p.chat.slice(-8).map((m) => `- ${m.text}`).join("\n");
   const content = currentHtml
-    ? `${context}\n\nEarlier change requests (already applied):\n${recent || "(none)"}\n\nCurrent site:\n<current_html>\n${currentHtml}\n</current_html>\n\nChange request:\n${request}\n\nReturn the full updated HTML document.`
+    ? `${context}\n\nEarlier change requests (already applied):\n${recent || "(none)"}\n\nCurrent site:\n<current_html>\n${currentHtml}\n</current_html>\n\nChange request:\n${request}\n\n${fullDoc ? "Return the full updated HTML document." : EDIT_FORMAT}`
     : `${context}\n\nBuild the website.\n\nInstructions:\n${request}`;
   const active = skills.filter((k) => (p.skillIds || []).includes(k.id));
   const body = JSON.stringify({
@@ -330,7 +369,9 @@ async function generate({ p, currentHtml, request, onText, onStatus, signal }) {
     }
   }
   if (finish === "SAFETY" || finish === "PROHIBITED_CONTENT") throw new Error("Gemini declined this request. Try rephrasing it.");
+  if (!fullDoc && text.includes("<<<<<<< SEARCH")) return { edits: true, text };
   const html = extractHtml(text);
+  if (!html && !fullDoc) return { html: null };
   if (!html) throw new Error("No website came back. Try again.");
   return { html, truncated: finish === "MAX_TOKENS" };
 }
@@ -361,7 +402,9 @@ function imageToB64(file, max = 1600) {
   });
 }
 function modelChain() {
-  return [...new Set([cfg.get("model", "gemini-flash-latest") || "gemini-flash-latest", "gemini-flash-latest", "gemini-3.6-flash", "gemini-flash-lite-latest", "gemini-3.5-flash", "gemini-3.1-flash-lite"])];
+  const best = [cfg.get("model", "gemini-flash-latest") || "gemini-flash-latest", "gemini-flash-latest", "gemini-3.6-flash", "gemini-3.5-flash"];
+  const fast = ["gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"];
+  return [...new Set(cfg.get("speed", "fast") === "best" ? [...best, ...fast] : [...fast, ...best])];
 }
 // Pull the real key out of whatever was pasted (extra spaces, quotes, a whole curl command…).
 function cleanKey(v) {
@@ -692,11 +735,14 @@ async function viewEditor(id) {
         <div class="chips">${chips.map((c) => `<button>${esc(c)}</button>`).join("")}</div>
         <textarea id="prompt" rows="3" placeholder="Describe what to build or change…"></textarea>
         <div class="row" style="margin-top:8px"><span class="grow muted" id="status" style="font-size:13px"></span>
+          <select id="speed" style="width:auto;padding:8px" title="Speed"><option value="fast">⚡ Fast</option><option value="best">✨ Best</option></select>
           <button id="stopBtn" style="display:none">Stop</button><button class="primary" id="goBtn">${latest ? "Update site" : "Generate site"}</button></div>`;
       pane.querySelectorAll(".chips button").forEach((b) => b.onclick = () => { $("#prompt").value = b.textContent; $("#prompt").focus(); });
       pane.querySelectorAll("[data-v]").forEach((a) => a.onclick = (e) => { e.preventDefault(); show(Number(a.dataset.v)); });
       $("#skillsTab").onclick = (e) => { e.preventDefault(); app.querySelector('[data-t="details"]').click(); };
       $("#goBtn").onclick = runAI;
+      $("#speed").value = cfg.get("speed", "fast");
+      $("#speed").onchange = () => { cfg.set("speed", $("#speed").value); toast($("#speed").value === "best" ? "✨ Best: nicer details, about 2 minutes" : "⚡ Fast: about 20 seconds"); };
       $("#stopBtn").onclick = () => ctrl?.abort();
     } else if (tab === "history") {
       pane.innerHTML = [...p.versions].reverse().map((v) => `<div class="row" style="padding:9px 0;border-bottom:1px solid var(--line)">
