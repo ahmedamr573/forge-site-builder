@@ -45,6 +45,19 @@ Want Forge itself always on (no 1-minute wake-up)? Switch the Render service to 
 
 ---
 
+## Free hosting without a card: Hugging Face Spaces
+
+If Render asks for a card, use Hugging Face instead (free, no card):
+1. Sign up at https://huggingface.co/join
+2. **New Space** (https://huggingface.co/new-space): name `forge`, SDK **Docker**, template **Blank**, visibility **Private**, then **Create Space**.
+3. **Settings → Variables and secrets → New secret**, five times: `ADMIN_PASSWORD`, `SESSION_SECRET`, `FORGE_GITHUB_TOKEN`, `AI_PROVIDER` (= `gemini`), `GEMINI_API_KEY`.
+4. **Files → + Add file → Create a new file**, name it `Dockerfile`, paste the contents of [`deploy/huggingface/Dockerfile`](deploy/huggingface/Dockerfile), then **Commit**.
+5. Wait for "Running", then open your builder at **`https://<your-hf-username>-forge.hf.space`**.
+
+To get code updates from GitHub later: Space **Settings → Factory rebuild**.
+
+---
+
 ## Run it on your computer
 
 Requires Node 20+.
