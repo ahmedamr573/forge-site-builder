@@ -794,7 +794,7 @@ async function findLeads({ place, tag, onStatus }) {
   return { area: g[0].display_name, leads: data.elements.map((el) => {
     const t = el.tags || {};
     return { id: `${el.type}/${el.id}`, name: t.name, tags: t, address: leadAddress(t), phone: t.phone || t["contact:phone"] || "", email: t.email || t["contact:email"] || "",
-      facebook: leadSocial(t, "facebook"), instagram: leadSocial(t, "instagram"), site: leadWebsite(t),
+      facebook: leadSocial(t, "facebook"), instagram: leadSocial(t, "instagram"), site: leadWebsite(t), owner: t.owner || t.operator || "", type: "",
       lat: el.lat ?? el.center?.lat, lon: el.lon ?? el.center?.lon, city: t["addr:city"] || place };
   }) };
 }
@@ -806,11 +806,18 @@ function viewLeads() {
     <h1 style="margin:0 0 4px;font-size:22px">🔎 Find clients</h1>
     <p class="muted" style="margin:0 0 12px;font-size:14px">Find local businesses with no website or a weak one, then build them a site.</p>
     <div class="card">
+      <b>✨ Ask for leads</b>
+      <textarea id="lAsk" rows="2" placeholder="Find 1000 plumbers and electricians in Texas with no website" style="margin-top:8px">${esc(last.ask || "")}</textarea>
+      <div class="row" style="margin-top:8px"><button class="primary grow" id="lAskGo">Find leads</button><button id="lStop" style="display:none">Stop</button></div>
+      <p class="muted" id="lAskMsg" style="font-size:13px;margin:8px 0 0"></p>
+    </div>
+    <details class="card"><summary style="cursor:pointer"><b>Or search one city</b></summary>
       <label>What kind of business?</label><select id="lCat">${CATS.map(([n, t]) => `<option value="${t}">${n}</option>`).join("")}</select>
       <label>Where?</label><input id="lPlace" placeholder="Jackson, Tennessee" value="${esc(last.place || "")}">
       <button class="primary block" style="margin-top:12px" id="lGo">Search</button>
       <p class="muted" id="lMsg" style="font-size:13px;margin:8px 0 0"></p>
-    </div>
+    </details>
+    <div id="lExport" class="row" style="display:none;margin-bottom:10px"><button class="grow" id="lCsv">⬇️ Download spreadsheet</button><button class="grow" id="lCopy">📋 Copy for Google Sheets</button></div>
     <div id="lFilters" class="chips" style="display:none"></div>
     <div id="lList"></div>
     <p class="muted" style="font-size:12px">Business data © OpenStreetMap contributors. It's free and community-made, so some businesses may be missing. Tap 🔎 Facebook / Instagram / Email to search Google for their pages.</p></div>`;
@@ -818,16 +825,17 @@ function viewLeads() {
   const render = () => {
     const done = leadDone(), all = leadState.results || [];
     const counts = { none: all.filter((l) => l.site.kind === "none").length, weak: all.filter((l) => l.site.kind === "weak").length, all: all.length };
-    const f = $("#lFilters"); f.style.display = all.length ? "" : "none";
+    const f = $("#lFilters"); f.style.display = all.length ? "" : "none"; $("#lExport").style.display = all.length ? "" : "none";
     f.innerHTML = [["none", `No website (${counts.none})`], ["weak", `Weak website (${counts.weak})`], ["all", `All (${counts.all})`]]
       .map(([k, n]) => `<button data-f="${k}" class="${leadState.filter === k ? "on" : ""}" style="${leadState.filter === k ? "border-color:var(--accent);color:var(--text)" : ""}">${n}</button>`).join("");
     f.querySelectorAll("button").forEach((b) => b.onclick = () => { leadState.filter = b.dataset.f; render(); });
     const list = all.filter((l) => leadState.filter === "all" || l.site.kind === leadState.filter)
       .sort((a, b) => (!!done[a.id] - !!done[b.id]) || ((b.phone ? 1 : 0) - (a.phone ? 1 : 0)));
     const gq = (l, extra) => `https://www.google.com/search?q=${encodeURIComponent(`"${l.name}" ${l.city} ${extra}`)}`;
-    $("#lList").innerHTML = all.length && !list.length ? `<div class="card muted">Nothing in this list. Try another filter.</div>` : list.map((l) => `<div class="card" style="${done[l.id] ? "opacity:.55" : ""}">
+    const shown = list.slice(0, 150);
+    $("#lList").innerHTML = (all.length && !list.length ? `<div class="card muted">Nothing in this list. Try another filter.</div>` : "") + (list.length > shown.length ? `<div class="card muted" style="font-size:13px">Showing ${shown.length} of ${list.length}. Download the spreadsheet to get all of them.</div>` : "") + shown.map((l) => `<div class="card" style="${done[l.id] ? "opacity:.55" : ""}">
       <div class="row"><b class="grow">${esc(l.name)}</b><span class="pill" style="${l.site.kind === "none" ? "color:#ff8a8a" : l.site.kind === "weak" ? "color:#f5a524" : ""}">${esc(l.site.label)}</span></div>
-      <div class="muted" style="font-size:13px">${esc(l.address || l.city)}${l.phone ? ` · ${esc(l.phone)}` : ""}</div>
+      <div class="muted" style="font-size:13px">${l.type ? esc(l.type) + " · " : ""}${esc(l.address || l.city)}${l.phone ? ` · ${esc(l.phone)}` : ""}${l.owner ? ` · Owner: ${esc(l.owner)}` : ""}</div>
       <div class="chips" style="margin:10px 0 0">
         ${l.phone ? `<a class="btn small" href="tel:${esc(l.phone.replace(/[^\d+]/g, ""))}">📞 Call</a>` : ""}
         <a class="btn small" target="_blank" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.name} ${l.address || l.city}`)}">📍 Maps</a>
@@ -841,8 +849,8 @@ function viewLeads() {
     $("#lList").querySelectorAll("[data-done]").forEach((b) => b.onclick = () => { const d = leadDone(); if (d[b.dataset.done]) delete d[b.dataset.done]; else d[b.dataset.done] = Date.now(); cfg.set("leads_done", JSON.stringify(d)); render(); });
     $("#lList").querySelectorAll("[data-build]").forEach((b) => b.onclick = () => {
       const l = all.find((x) => x.id === b.dataset.build), t = l.tags;
-      const brief = [`${CATS.find(([, tg]) => tg === leadState.cat)?.[0].replace(/s( \/.*)?$/, "") || "Local business"} called ${l.name}${l.city ? ` in ${l.city}` : ""}.`,
-        t.cuisine && `Cuisine: ${t.cuisine.replace(/;/g, ", ")}`, l.address && `Address: ${l.address}`, l.phone && `Phone: ${l.phone}`, l.email && `Email: ${l.email}`,
+      const brief = [`${l.type || CATS.find(([, tg]) => tg === leadState.cat)?.[0].replace(/s( \/.*)?$/, "") || "Local business"} called ${l.name}${l.city ? ` in ${l.city}` : ""}.`,
+        t.cuisine && `Cuisine: ${t.cuisine.replace(/;/g, ", ")}`, l.address && `Address: ${l.address}`, l.phone && `Phone: ${l.phone}`, l.owner && `Owner: ${l.owner}`, l.email && `Email: ${l.email}`,
         t.opening_hours && `Opening hours: ${t.opening_hours}`, l.facebook && `Facebook: ${l.facebook}`, l.instagram && `Instagram: ${l.instagram}`,
         t.description && `About: ${t.description}`].filter(Boolean).join("\n");
       openNewSite({ name: l.name, brief, address: l.address, mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.name} ${l.address || l.city}`)}` });
@@ -854,13 +862,71 @@ function viewLeads() {
     const b = $("#lGo"); b.disabled = true; const msg = $("#lMsg");
     try {
       const r = await findLeads({ place, tag, onStatus: (m) => { msg.innerHTML = `<span class="spinner"></span> ${esc(m)}`; } });
-      leadState.results = r.leads.filter((l) => l.name); leadState.cat = tag;
+      const typeName = CATS.find(([, tg]) => tg === tag)?.[0] || "";
+      leadState.results = r.leads.filter((l) => l.name).map((l) => ({ ...l, type: typeName })); leadState.cat = tag;
       const none = leadState.results.filter((l) => l.site.kind === "none").length, weak = leadState.results.filter((l) => l.site.kind === "weak").length;
       leadState.filter = none ? "none" : weak ? "weak" : "all";
       msg.textContent = leadState.results.length ? `Found ${leadState.results.length} in ${r.area.split(",").slice(0, 2).join(",")}: ${none} with no website, ${weak} with a weak one.` : "No businesses of this kind found here. Try a bigger city or another type.";
       render();
     } catch (e) { msg.textContent = "⚠️ " + e.message; }
     finally { b.disabled = false; }
+  };
+  // ---- "Find me 1000 plumbers in Texas" ----
+  let stop = false;
+  $("#lStop").onclick = () => { stop = true; $("#lStop").textContent = "Stopping…"; };
+  $("#lAskGo").onclick = async () => {
+    const ask = $("#lAsk").value.trim(); if (!ask) return toast("Type what leads you want");
+    cfg.set("leads_last", JSON.stringify({ ...JSON.parse(cfg.get("leads_last", "{}")), ask }));
+    const msg = $("#lAskMsg"), go = $("#lAskGo"); go.disabled = true; stop = false; $("#lStop").style.display = ""; $("#lStop").textContent = "Stop";
+    try {
+      msg.innerHTML = `<span class="spinner"></span> Understanding your request…`;
+      const plan = parseJsonLoose(await geminiOnce([{ text: `A web designer wants sales leads. Turn the request into a search plan.
+Request: """${ask}"""
+Business types available (use ONLY these exact tags, pick all that fit): ${CATS.map(([n, t]) => `${t} (${n})`).join("; ")}
+Return ONLY JSON: {"count": number of leads wanted (default 100, max 2000), "tags": [tags], "places": [cities to search, each "City, State/Region, Country"; if the request names a state, region or country, list its biggest cities in order of size, up to 40], "website": "none" | "weak" | "none_or_weak" | "any" (what kind of website the businesses should have; default "none_or_weak")}` }], { json: true }));
+      if (!plan?.tags?.length || !plan?.places?.length) throw new Error("I couldn't understand that. Try: \"Find 300 barbers in Cairo with no website\".");
+      const want = Math.min(Number(plan.count) || 100, 2000), okSite = (l) => plan.website === "any" || (plan.website === "none" ? l.site.kind === "none" : plan.website === "weak" ? l.site.kind === "weak" : l.site.kind !== "ok");
+      const tags = plan.tags.filter((t) => CATS.some(([, c]) => c === t));
+      const found = new Map(); let searched = 0; const total = plan.places.length * tags.length;
+      leadState.results = []; leadState.cat = tags[0]; leadState.filter = "all"; render();
+      outer: for (const place of plan.places) {
+        for (const tag of tags) {
+          if (stop || found.size >= want) break outer;
+          const typeName = CATS.find(([, c]) => c === tag)?.[0] || "";
+          msg.innerHTML = `<span class="spinner"></span> ${found.size} of ${want} leads · searching ${esc(typeName.toLowerCase())} in ${esc(place)} (${++searched}/${total})`;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const r = await findLeads({ place, tag, onStatus: () => {} });
+              for (const l of r.leads) if (l.name && okSite(l) && !found.has(l.id) && found.size < want) found.set(l.id, { ...l, type: typeName, city: l.tags["addr:city"] || place.split(",")[0] });
+              break;
+            } catch (e) { if (/busy/i.test(e.message) && attempt === 0) { msg.innerHTML = `<span class="spinner"></span> The map is busy, waiting 20 seconds…`; await new Promise((r) => setTimeout(r, 20000)); } else break; }
+          }
+          leadState.results = [...found.values()]; render();
+          await new Promise((r) => setTimeout(r, 1200)); // be polite to the free map servers
+        }
+      }
+      const n = found.size;
+      msg.innerHTML = n ? `✅ Found ${n} lead${n === 1 ? "" : "s"}${n < want ? ` (the free map didn't have ${want} matching ones in those places; try more cities or business types)` : ""}. Download the spreadsheet below.` : "No matching businesses found. Try a bigger area or other business types.";
+    } catch (e) { msg.textContent = "⚠️ " + e.message; }
+    finally { go.disabled = false; $("#lStop").style.display = "none"; }
+  };
+
+  // ---- spreadsheet export ----
+  const COLS = [["Business", (l) => l.name], ["Owner / operator", (l) => l.owner], ["Phone", (l) => l.phone], ["Email", (l) => l.email], ["Type", (l) => l.type],
+    ["Website status", (l) => l.site.label], ["Website", (l) => l.site.url || ""], ["Facebook", (l) => l.facebook], ["Instagram", (l) => l.instagram],
+    ["Address", (l) => l.address], ["City", (l) => l.city], ["Google Maps", (l) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.name} ${l.address || l.city}`)}`],
+    ["Contacted", (l) => (leadDone()[l.id] ? "Yes" : "")], ["Notes", () => ""]];
+  const rows = () => { const all = leadState.results || []; return all.filter((l) => leadState.filter === "all" || l.site.kind === leadState.filter); };
+  $("#lCsv").onclick = () => {
+    const cell = (v) => { v = String(v ?? ""); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+    const csv = "\ufeff" + [COLS.map((c) => c[0]), ...rows().map((l) => COLS.map((c) => c[1](l)))].map((r) => r.map(cell).join(",")).join("\r\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = `leads-${new Date().toISOString().slice(0, 10)}.csv`; document.body.appendChild(a); a.click(); a.remove();
+    toast(`Downloaded ${rows().length} leads. Open the file with Google Sheets or Excel.`);
+  };
+  $("#lCopy").onclick = async () => {
+    const tsv = [COLS.map((c) => c[0]), ...rows().map((l) => COLS.map((c) => String(c[1](l) ?? "").replace(/[\t\n]/g, " ")))].map((r) => r.join("\t")).join("\n");
+    try { await navigator.clipboard.writeText(tsv); toast(`Copied ${rows().length} leads. Open a Google Sheet, tap cell A1, then Paste.`); } catch { toast("Couldn't copy. Use Download instead."); }
   };
   if (leadState.results) render();
 }
