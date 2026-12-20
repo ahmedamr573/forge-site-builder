@@ -799,6 +799,8 @@ async function findLeads({ place, tag, onStatus }) {
   }) };
 }
 const leadState = { results: null, area: "", cat: "", filter: "none" };
+function leadOwners() { try { return JSON.parse(cfg.get("leads_owner", "{}")); } catch { return {}; } }
+function ownerOf(l) { return leadOwners()[l.id] || l.owner || ""; }
 function leadDone() { try { return JSON.parse(cfg.get("leads_done", "{}")); } catch { return {}; } }
 function viewLeads() {
   const last = JSON.parse(cfg.get("leads_last", "{}"));
@@ -835,7 +837,8 @@ function viewLeads() {
     const shown = list.slice(0, 150);
     $("#lList").innerHTML = (all.length && !list.length ? `<div class="card muted">Nothing in this list. Try another filter.</div>` : "") + (list.length > shown.length ? `<div class="card muted" style="font-size:13px">Showing ${shown.length} of ${list.length}. Download the spreadsheet to get all of them.</div>` : "") + shown.map((l) => `<div class="card" style="${done[l.id] ? "opacity:.55" : ""}">
       <div class="row"><b class="grow">${esc(l.name)}</b><span class="pill" style="${l.site.kind === "none" ? "color:#ff8a8a" : l.site.kind === "weak" ? "color:#f5a524" : ""}">${esc(l.site.label)}</span></div>
-      <div class="muted" style="font-size:13px">${l.type ? esc(l.type) + " · " : ""}${esc(l.address || l.city)}${l.phone ? ` · ${esc(l.phone)}` : ""}${l.owner ? ` · Owner: ${esc(l.owner)}` : ""}</div>
+      <div class="muted" style="font-size:13px">${l.type ? esc(l.type) + " · " : ""}${esc(l.address || l.city)}${l.phone ? ` · ${esc(l.phone)}` : ""}</div>
+      <div class="row" style="margin-top:8px"><input data-owner="${esc(l.id)}" placeholder="Owner name (type it when you find it)" value="${esc(ownerOf(l))}" style="padding:8px 10px;font-size:14px"><a class="btn small" target="_blank" href="${gq(l, "owner")}">🔎 Owner</a></div>
       <div class="chips" style="margin:10px 0 0">
         ${l.phone ? `<a class="btn small" href="tel:${esc(l.phone.replace(/[^\d+]/g, ""))}">📞 Call</a>` : ""}
         <a class="btn small" target="_blank" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.name} ${l.address || l.city}`)}">📍 Maps</a>
@@ -846,11 +849,12 @@ function viewLeads() {
       </div>
       <div class="row" style="margin-top:10px"><button class="primary small grow" data-build="${esc(l.id)}">✨ Build their site</button><button class="small" data-done="${esc(l.id)}">${done[l.id] ? "↩ Undo" : "✓ Contacted"}</button></div>
     </div>`).join("");
+    $("#lList").querySelectorAll("[data-owner]").forEach((i) => i.onchange = () => { const o = leadOwners(); const v = i.value.trim(); if (v) o[i.dataset.owner] = v; else delete o[i.dataset.owner]; cfg.set("leads_owner", JSON.stringify(o)); toast("Owner saved"); });
     $("#lList").querySelectorAll("[data-done]").forEach((b) => b.onclick = () => { const d = leadDone(); if (d[b.dataset.done]) delete d[b.dataset.done]; else d[b.dataset.done] = Date.now(); cfg.set("leads_done", JSON.stringify(d)); render(); });
     $("#lList").querySelectorAll("[data-build]").forEach((b) => b.onclick = () => {
       const l = all.find((x) => x.id === b.dataset.build), t = l.tags;
       const brief = [`${l.type || CATS.find(([, tg]) => tg === leadState.cat)?.[0].replace(/s( \/.*)?$/, "") || "Local business"} called ${l.name}${l.city ? ` in ${l.city}` : ""}.`,
-        t.cuisine && `Cuisine: ${t.cuisine.replace(/;/g, ", ")}`, l.address && `Address: ${l.address}`, l.phone && `Phone: ${l.phone}`, l.owner && `Owner: ${l.owner}`, l.email && `Email: ${l.email}`,
+        t.cuisine && `Cuisine: ${t.cuisine.replace(/;/g, ", ")}`, l.address && `Address: ${l.address}`, l.phone && `Phone: ${l.phone}`, ownerOf(l) && `Owner: ${ownerOf(l)}`, l.email && `Email: ${l.email}`,
         t.opening_hours && `Opening hours: ${t.opening_hours}`, l.facebook && `Facebook: ${l.facebook}`, l.instagram && `Instagram: ${l.instagram}`,
         t.description && `About: ${t.description}`].filter(Boolean).join("\n");
       openNewSite({ name: l.name, brief, address: l.address, mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.name} ${l.address || l.city}`)}` });
@@ -912,7 +916,7 @@ Return ONLY JSON: {"count": number of leads wanted (default 100, max 2000), "tag
   };
 
   // ---- spreadsheet export ----
-  const COLS = [["Business", (l) => l.name], ["Owner / operator", (l) => l.owner], ["Phone", (l) => l.phone], ["Email", (l) => l.email], ["Type", (l) => l.type],
+  const COLS = [["Business", (l) => l.name], ["Owner", (l) => ownerOf(l)], ["Phone", (l) => l.phone], ["Email", (l) => l.email], ["Type", (l) => l.type],
     ["Website status", (l) => l.site.label], ["Website", (l) => l.site.url || ""], ["Facebook", (l) => l.facebook], ["Instagram", (l) => l.instagram],
     ["Address", (l) => l.address], ["City", (l) => l.city], ["Google Maps", (l) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.name} ${l.address || l.city}`)}`],
     ["Contacted", (l) => (leadDone()[l.id] ? "Yes" : "")], ["Notes", () => ""]];
