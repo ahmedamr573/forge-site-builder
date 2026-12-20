@@ -624,6 +624,7 @@ async function route() {
     catch (e) { loading = null; app.innerHTML = topbar("") + `<div class="wrap"><div class="card"><b>Couldn't load.</b><p class="muted">${esc(e.message)}</p><a class="btn" href="#/settings">Open Settings</a> <button onclick="location.reload()">Retry</button></div></div>`; return; }
   }
   if (h === "/skills") return viewSkills();
+  if (h === "/leads") return viewLeads();
   const m = h.match(/^\/p\/([a-f0-9]{12})$/);
   if (m) return viewEditor(m[1]);
   return viewList();
@@ -672,7 +673,7 @@ function viewSettings() {
 
 // ---------- Project list ----------
 function viewList() {
-  app.innerHTML = topbar(`<a class="btn small" href="#/skills">✦ Skills</a><a class="btn small" href="#/settings">⚙</a>`) + `<div class="wrap">
+  app.innerHTML = topbar(`<a class="btn small" href="#/leads">🔎 Find clients</a><a class="btn small" href="#/skills">✦ Skills</a><a class="btn small" href="#/settings">⚙</a>`) + `<div class="wrap">
     <div class="row" style="margin-bottom:14px"><div class="grow"><h1 style="margin:0;font-size:22px">Client sites</h1>
       <div class="muted" style="font-size:13px">${projects.length} site${projects.length === 1 ? "" : "s"} · ${projects.filter((p) => p.publishedVersion).length} live</div></div>
       <button class="primary" id="newBtn">+ New site</button></div>
@@ -688,7 +689,10 @@ function viewList() {
     const p = projects.find((x) => x.id === fr.dataset.p);
     getVersion(p, Number(fr.dataset.n)).then((html) => { fr.srcdoc = html; }).catch(() => {});
   }
-  $("#newBtn").onclick = () => {
+  $("#newBtn").onclick = () => openNewSite();
+}
+function openNewSite(pre = {}) {
+  {
     openModal(`<h2 style="margin:0 0 4px">New client site</h2><p class="muted" style="margin:0">Start from their Google Maps page, or write a brief yourself.</p>
       <div class="card" style="margin:14px 0 4px;background:var(--panel2)">
         <b>📍 Import from Google Maps</b>
@@ -703,7 +707,11 @@ function viewList() {
       <label>Brief: what they do, sections, style, colors, contact details</label>
       <textarea id="nBrief" rows="6" placeholder="Family-run Italian bakery in Austin, TX. Sourdough, pastries and custom cakes. Warm rustic look, menu section, cake order form, hours Tue–Sun 7am–3pm, 123 Main St, (512) 555-0100."></textarea>
       <div class="row" style="margin-top:14px"><button class="grow" onclick="closeModal()">Cancel</button><button class="primary grow" id="nGo">Create &amp; build</button></div>`);
-    let mapsUrl = "", address = "";
+    let mapsUrl = pre.mapsUrl || "", address = pre.address || "";
+    if (pre.name) $("#nName").value = pre.name;
+    if (pre.brief) $("#nBrief").value = pre.brief;
+    if (pre.client) $("#nClient").value = pre.client;
+    if (pre.mapsUrl) $("#nMaps").value = pre.mapsUrl;
     $("#nLookup").onclick = async () => {
       const url = $("#nMaps").value.trim(), files = [...$("#nShots").files];
       if (!url && !files.length) return toast("Paste their Google Maps link and/or add screenshots");
@@ -729,7 +737,132 @@ function viewList() {
       try { await saveProject(p); closeModal(); sessionStorage.setItem("autobuild", p.id); location.hash = `/p/${p.id}`; }
       catch (e) { toast(e.message); $("#nGo").disabled = false; $("#nGo").textContent = "Create & build"; }
     };
+  }
+}
+
+// ---------- Find clients (free data from OpenStreetMap) ----------
+const API_GEO = cfg.get("geo_api", "https://nominatim.openstreetmap.org");
+const API_OSM = cfg.get("osm_api", "https://overpass-api.de/api/interpreter");
+const CATS = [
+  ["Restaurants", "amenity=restaurant"], ["Cafés", "amenity=cafe"], ["Bakeries", "shop=bakery"], ["Fast food", "amenity=fast_food"],
+  ["Plumbers", "craft=plumber"], ["Electricians", "craft=electrician"], ["HVAC / heating", "craft=hvac"], ["Roofers", "craft=roofer"],
+  ["Painters", "craft=painter"], ["Carpenters", "craft=carpenter"], ["Car repair", "shop=car_repair"], ["Car wash", "amenity=car_wash"],
+  ["Hair salons / barbers", "shop=hairdresser"], ["Beauty salons", "shop=beauty"], ["Nail salons", "beauty=nails"], ["Tattoo", "shop=tattoo"],
+  ["Gyms", "leisure=fitness_centre"], ["Dentists", "amenity=dentist"], ["Doctors / clinics", "amenity=clinic"], ["Vets", "amenity=veterinary"],
+  ["Pharmacies", "amenity=pharmacy"], ["Florists", "shop=florist"], ["Clothes shops", "shop=clothes"], ["Furniture", "shop=furniture"],
+  ["Real estate", "office=estate_agent"], ["Lawyers", "office=lawyer"], ["Accountants", "office=accountant"], ["Hotels", "tourism=hotel"],
+  ["Guest houses", "tourism=guest_house"], ["Dry cleaners", "shop=dry_cleaning"], ["Pet shops", "shop=pet"], ["Driving schools", "amenity=driving_school"],
+];
+const WEAK_HOSTS = /(^|\.)(facebook\.com|fb\.com|instagram\.com|wixsite\.com|weebly\.com|blogspot\.com|wordpress\.com|godaddysites\.com|business\.site|sites\.google\.com|yolasite\.com|webs\.com|jimdosite\.com|square\.site|linktr\.ee|tripod\.com|angelfire\.com)$/i;
+function leadWebsite(t) {
+  const w = t.website || t["contact:website"] || t.url || "";
+  if (!w) return { kind: "none", label: "No website" };
+  let u; try { u = new URL(/^https?:/i.test(w) ? w : "http://" + w); } catch { return { kind: "weak", label: "Broken website link", url: w }; }
+  const host = u.hostname.replace(/^www\./, "");
+  if (/(^|\.)business\.site$/i.test(host)) return { kind: "weak", label: "Dead Google business page", url: u.href };
+  if (/(^|\.)(facebook\.com|fb\.com|instagram\.com|linktr\.ee)$/i.test(host)) return { kind: "weak", label: "Only a social page", url: u.href };
+  if (WEAK_HOSTS.test(host)) return { kind: "weak", label: "Free builder site", url: u.href };
+  if (/^http:/i.test(w)) return { kind: "weak", label: "Old site (no https)", url: u.href };
+  return { kind: "ok", label: "Has a website", url: u.href };
+}
+function leadSocial(t, key) {
+  const v = t[`contact:${key}`] || t[key] || "";
+  if (!v) return "";
+  if (/^https?:/i.test(v)) return v;
+  return key === "facebook" ? `https://www.facebook.com/${v.replace(/^@/, "")}` : key === "instagram" ? `https://www.instagram.com/${v.replace(/^@/, "")}` : v;
+}
+function leadAddress(t) {
+  const street = [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" ");
+  return [street, t["addr:city"] || t["addr:suburb"], t["addr:state"]].filter(Boolean).join(", ");
+}
+async function findLeads({ place, tag, onStatus }) {
+  onStatus("Finding the area…");
+  const g = await fetch(`${API_GEO}/search?format=jsonv2&limit=1&q=${encodeURIComponent(place)}`, { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : Promise.reject(new Error("The map search is busy. Try again in a minute."))).catch((e) => { throw e.message ? e : new Error("Couldn't reach the map search. Check your internet."); });
+  if (!g.length) throw new Error(`Couldn't find "${place}". Try a city name, like "Jackson, Tennessee".`);
+  let [s, n, w, e] = g[0].boundingbox.map(Number);
+  // keep the search area to about city size so it stays fast
+  const lat = Number(g[0].lat), lon = Number(g[0].lon), maxD = 0.25;
+  s = Math.max(s, lat - maxD); n = Math.min(n, lat + maxD); w = Math.max(w, lon - maxD); e = Math.min(e, lon + maxD);
+  const [k, v] = tag.split("=");
+  const q = `[out:json][timeout:25];nwr["${k}"="${v}"]["name"](${s},${w},${n},${e});out center tags 400;`;
+  onStatus("Looking for businesses…");
+  const r = await fetch(API_OSM, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent(q) }).catch(() => null);
+  if (!r) throw new Error("Couldn't reach the business map. Check your internet and try again.");
+  if (r.status === 429 || r.status === 504) throw new Error("The business map is busy. Wait a minute and try again.");
+  if (!r.ok) throw new Error(`The business map answered with an error (${r.status}). Try again.`);
+  const data = await r.json();
+  return { area: g[0].display_name, leads: data.elements.map((el) => {
+    const t = el.tags || {};
+    return { id: `${el.type}/${el.id}`, name: t.name, tags: t, address: leadAddress(t), phone: t.phone || t["contact:phone"] || "", email: t.email || t["contact:email"] || "",
+      facebook: leadSocial(t, "facebook"), instagram: leadSocial(t, "instagram"), site: leadWebsite(t),
+      lat: el.lat ?? el.center?.lat, lon: el.lon ?? el.center?.lon, city: t["addr:city"] || place };
+  }) };
+}
+const leadState = { results: null, area: "", cat: "", filter: "none" };
+function leadDone() { try { return JSON.parse(cfg.get("leads_done", "{}")); } catch { return {}; } }
+function viewLeads() {
+  const last = JSON.parse(cfg.get("leads_last", "{}"));
+  app.innerHTML = topbar("", "#/") + `<div class="wrap">
+    <h1 style="margin:0 0 4px;font-size:22px">🔎 Find clients</h1>
+    <p class="muted" style="margin:0 0 12px;font-size:14px">Find local businesses with no website or a weak one, then build them a site.</p>
+    <div class="card">
+      <label>What kind of business?</label><select id="lCat">${CATS.map(([n, t]) => `<option value="${t}">${n}</option>`).join("")}</select>
+      <label>Where?</label><input id="lPlace" placeholder="Jackson, Tennessee" value="${esc(last.place || "")}">
+      <button class="primary block" style="margin-top:12px" id="lGo">Search</button>
+      <p class="muted" id="lMsg" style="font-size:13px;margin:8px 0 0"></p>
+    </div>
+    <div id="lFilters" class="chips" style="display:none"></div>
+    <div id="lList"></div>
+    <p class="muted" style="font-size:12px">Business data © OpenStreetMap contributors. It's free and community-made, so some businesses may be missing. Tap 🔎 Facebook / Instagram / Email to search Google for their pages.</p></div>`;
+  if (last.cat) $("#lCat").value = last.cat;
+  const render = () => {
+    const done = leadDone(), all = leadState.results || [];
+    const counts = { none: all.filter((l) => l.site.kind === "none").length, weak: all.filter((l) => l.site.kind === "weak").length, all: all.length };
+    const f = $("#lFilters"); f.style.display = all.length ? "" : "none";
+    f.innerHTML = [["none", `No website (${counts.none})`], ["weak", `Weak website (${counts.weak})`], ["all", `All (${counts.all})`]]
+      .map(([k, n]) => `<button data-f="${k}" class="${leadState.filter === k ? "on" : ""}" style="${leadState.filter === k ? "border-color:var(--accent);color:var(--text)" : ""}">${n}</button>`).join("");
+    f.querySelectorAll("button").forEach((b) => b.onclick = () => { leadState.filter = b.dataset.f; render(); });
+    const list = all.filter((l) => leadState.filter === "all" || l.site.kind === leadState.filter)
+      .sort((a, b) => (!!done[a.id] - !!done[b.id]) || ((b.phone ? 1 : 0) - (a.phone ? 1 : 0)));
+    const gq = (l, extra) => `https://www.google.com/search?q=${encodeURIComponent(`"${l.name}" ${l.city} ${extra}`)}`;
+    $("#lList").innerHTML = all.length && !list.length ? `<div class="card muted">Nothing in this list. Try another filter.</div>` : list.map((l) => `<div class="card" style="${done[l.id] ? "opacity:.55" : ""}">
+      <div class="row"><b class="grow">${esc(l.name)}</b><span class="pill" style="${l.site.kind === "none" ? "color:#ff8a8a" : l.site.kind === "weak" ? "color:#f5a524" : ""}">${esc(l.site.label)}</span></div>
+      <div class="muted" style="font-size:13px">${esc(l.address || l.city)}${l.phone ? ` · ${esc(l.phone)}` : ""}</div>
+      <div class="chips" style="margin:10px 0 0">
+        ${l.phone ? `<a class="btn small" href="tel:${esc(l.phone.replace(/[^\d+]/g, ""))}">📞 Call</a>` : ""}
+        <a class="btn small" target="_blank" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.name} ${l.address || l.city}`)}">📍 Maps</a>
+        ${l.site.url ? `<a class="btn small" target="_blank" href="${esc(l.site.url)}">🌐 Their site</a>` : ""}
+        ${l.facebook ? `<a class="btn small" target="_blank" href="${esc(l.facebook)}">Facebook ↗</a>` : `<a class="btn small" target="_blank" href="${gq(l, "facebook")}">🔎 Facebook</a>`}
+        ${l.instagram ? `<a class="btn small" target="_blank" href="${esc(l.instagram)}">Instagram ↗</a>` : `<a class="btn small" target="_blank" href="${gq(l, "instagram")}">🔎 Instagram</a>`}
+        ${l.email ? `<a class="btn small" href="mailto:${esc(l.email)}">✉️ ${esc(l.email)}</a>` : `<a class="btn small" target="_blank" href="${gq(l, "email OR gmail OR contact")}">🔎 Email</a>`}
+      </div>
+      <div class="row" style="margin-top:10px"><button class="primary small grow" data-build="${esc(l.id)}">✨ Build their site</button><button class="small" data-done="${esc(l.id)}">${done[l.id] ? "↩ Undo" : "✓ Contacted"}</button></div>
+    </div>`).join("");
+    $("#lList").querySelectorAll("[data-done]").forEach((b) => b.onclick = () => { const d = leadDone(); if (d[b.dataset.done]) delete d[b.dataset.done]; else d[b.dataset.done] = Date.now(); cfg.set("leads_done", JSON.stringify(d)); render(); });
+    $("#lList").querySelectorAll("[data-build]").forEach((b) => b.onclick = () => {
+      const l = all.find((x) => x.id === b.dataset.build), t = l.tags;
+      const brief = [`${CATS.find(([, tg]) => tg === leadState.cat)?.[0].replace(/s( \/.*)?$/, "") || "Local business"} called ${l.name}${l.city ? ` in ${l.city}` : ""}.`,
+        t.cuisine && `Cuisine: ${t.cuisine.replace(/;/g, ", ")}`, l.address && `Address: ${l.address}`, l.phone && `Phone: ${l.phone}`, l.email && `Email: ${l.email}`,
+        t.opening_hours && `Opening hours: ${t.opening_hours}`, l.facebook && `Facebook: ${l.facebook}`, l.instagram && `Instagram: ${l.instagram}`,
+        t.description && `About: ${t.description}`].filter(Boolean).join("\n");
+      openNewSite({ name: l.name, brief, address: l.address, mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.name} ${l.address || l.city}`)}` });
+    });
   };
+  $("#lGo").onclick = async () => {
+    const place = $("#lPlace").value.trim(), tag = $("#lCat").value; if (!place) return toast("Type a city or area");
+    cfg.set("leads_last", JSON.stringify({ place, cat: tag }));
+    const b = $("#lGo"); b.disabled = true; const msg = $("#lMsg");
+    try {
+      const r = await findLeads({ place, tag, onStatus: (m) => { msg.innerHTML = `<span class="spinner"></span> ${esc(m)}`; } });
+      leadState.results = r.leads.filter((l) => l.name); leadState.cat = tag;
+      const none = leadState.results.filter((l) => l.site.kind === "none").length, weak = leadState.results.filter((l) => l.site.kind === "weak").length;
+      leadState.filter = none ? "none" : weak ? "weak" : "all";
+      msg.textContent = leadState.results.length ? `Found ${leadState.results.length} in ${r.area.split(",").slice(0, 2).join(",")}: ${none} with no website, ${weak} with a weak one.` : "No businesses of this kind found here. Try a bigger city or another type.";
+      render();
+    } catch (e) { msg.textContent = "⚠️ " + e.message; }
+    finally { b.disabled = false; }
+  };
+  if (leadState.results) render();
 }
 
 // ---------- Editor ----------
