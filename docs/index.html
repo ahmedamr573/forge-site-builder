@@ -825,7 +825,7 @@ async function overpass(q, start = 0) {
   throw new Error("The business map is busy right now. Try again in a few minutes.");
 }
 // One search per area for all chosen business types at once (a whole state/region by ISO code, or around a city).
-async function searchArea({ cats, area, city, limit, mirror = 0 }) {
+async function searchArea({ cats, area, city, limit, mirror = 0, quick = false }) {
   let sel = "", inA, cityName = "";
   if (area) { sel = `area["ISO3166-2"="${area}"]->.a;`; inA = "(area.a)"; }
   else {
@@ -838,9 +838,9 @@ async function searchArea({ cats, area, city, limit, mirror = 0 }) {
   }
   const byTag = cats.map(([, tag]) => { const [k, v] = tag.split("="); return `nwr["${k}"="${v}"]${inA};`; }).join("");
   const words = cats.map((c) => c[2]).filter(Boolean).join("|");
-  const byName = words ? `nwr["name"~"${words}",i]["shop"!="hardware"]["shop"!="doityourself"]["amenity"!="school"]${inA};` : "";
+  const byName = words && !quick ? `nwr["name"~"${words}",i]["shop"!="hardware"]["shop"!="doityourself"]["amenity"!="school"]${inA};` : "";
   let data;
-  try { data = await overpass(`[out:json][timeout:150];${sel}(${byTag}${byName});out center meta ${limit};`, mirror); }
+  try { data = await overpass(`[out:json][timeout:${quick ? 60 : 150}];${sel}(${byTag}${byName});out center meta ${limit};`, mirror); }
   catch (e) { if (!byName) throw e; data = await overpass(`[out:json][timeout:150];${sel}(${byTag});out center meta ${limit};`, mirror + 1); } // too heavy: tags only
   // work out which chosen type each business is
   const typed = [];
@@ -860,7 +860,7 @@ const ownerOf = (l) => leadOwners()[l.id] || l.owner || "";
 function toggleKey(key, id) { const d = jget(key); if (d[id]) delete d[id]; else d[id] = Date.now(); cfg.set(key, JSON.stringify(d)); }
 
 function viewLeads() {
-  const f = { count: 100, cats: ["craft=plumber"], country: "US", regions: [], city: "", website: "none_or_weak", phone: true, ...jget("leads_form") };
+  const f = { count: 100, cats: ["craft=plumber"], country: "US", regions: [], city: "", website: "none_or_weak", phone: true, mode: "quick", ...jget("leads_form") };
   app.innerHTML = topbar("", "#/") + `<div class="wrap">
     <h1 style="margin:0 0 4px;font-size:22px">🔎 Find clients</h1>
     <p class="muted" style="margin:0 0 12px;font-size:14px">Find local businesses with no website or a weak one, then build them a site.</p>
@@ -877,6 +877,7 @@ function viewLeads() {
       <div class="chips" id="lRegs" style="max-height:220px;overflow:auto"></div>
       <label>Or one city <span class="muted">(instead of states)</span></label><input id="lCity" placeholder="Milwaukee, Wisconsin" value="${esc(f.city)}">
       <label>Their website</label><select id="lWeb"><option value="none_or_weak">No website or a weak one</option><option value="none">No website at all</option><option value="weak">Weak website only</option><option value="any">Any (all businesses)</option></select>
+      <label>Search speed</label><select id="lMode"><option value="quick">⚡ Quick: by category only (faster, fewer results)</option><option value="thorough">🔍 Thorough: also match names like "…Roofing" (slower, more results)</option></select>
       <label style="display:flex;gap:10px;align-items:center;margin-top:12px"><input type="checkbox" id="lPhone" style="width:auto" ${f.phone ? "checked" : ""}> Only businesses with a phone number</label>
       <div class="row" style="margin-top:14px"><button class="primary grow" id="lGo">Find leads</button><button id="lStop" style="display:none">Stop</button></div>
       <p class="muted" id="lMsg" style="font-size:13px;margin:8px 0 0"></p>
@@ -886,7 +887,7 @@ function viewLeads() {
     <div id="lFilters" class="chips" style="display:none"></div>
     <div id="lList"></div>
     <p class="muted" style="font-size:12px">Business data © OpenStreetMap contributors. It's free and community-made, so some businesses are missing and some details may be old: check each lead with <b>Verify</b> before you call.</p></div>`;
-  $("#lCountry").value = f.country; $("#lWeb").value = f.website;
+  $("#lCountry").value = f.country; $("#lWeb").value = f.website; $("#lMode").value = f.mode;
   let regions = new Set(f.regions);
   const drawRegs = () => {
     const c = $("#lCountry").value, list = regionList(c);
@@ -902,7 +903,7 @@ function viewLeads() {
   drawRegs();
   const readForm = () => ({ count: Math.max(1, Math.min(5000, parseInt($("#lCount").value) || 100)), cats: [...$("#lCats").querySelectorAll("button.on")].map((b) => b.dataset.t),
     country: $("#lCountry").value, regions: [...regions].filter((r) => r.startsWith($("#lCountry").value + "-")), city: $("#lCity").value.trim(),
-    website: $("#lWeb").value, phone: $("#lPhone").checked, ask: $("#lAsk").value.trim() });
+    website: $("#lWeb").value, phone: $("#lPhone").checked, mode: $("#lMode").value, ask: $("#lAsk").value.trim() });
 
   // ---- results ----
   const where = (l) => [l.city, l.state].filter(Boolean).join(", ");
@@ -974,7 +975,7 @@ function viewLeads() {
       while (queue.length && !stop && found.size < F.count) {
         const a = queue.shift(), label = a.name || a.city; active.push(label); status();
         try {
-          const r = await searchArea({ cats, area: a.area, city: a.city, limit: per, mirror: w });
+          const r = await searchArea({ cats, area: a.area, city: a.city, limit: per, mirror: w, quick: F.mode === "quick" });
           for (const { el, type } of r.typed) {
             const l = toLead(el, type, F.country, r.cityName || "", a.name || ""); if (!l) continue; seen++;
             if (found.has(l.id) || !okSite(l) || (F.phone && !l.phone)) continue;
@@ -989,7 +990,7 @@ function viewLeads() {
       await Promise.all(OSM_MIRRORS.map((_, w) => worker(w)));
       const n = found.size;
       msg.innerHTML = (n ? `✅ ${n} lead${n === 1 ? "" : "s"} found in ${Math.round((Date.now() - started) / 1000)}s (checked ${seen} businesses).` : `No matching leads (checked ${seen} businesses).`) +
-        (n < F.count && !stop ? ` To get more: add more states or business types, choose "Any" website, or untick "Only with a phone number".` : "") +
+        (n < F.count && !stop ? ` To get more: ${F.mode === "quick" ? `switch to 🔍 Thorough search, ` : ""}add more states or business types, choose "Any" website, or untick "Only with a phone number".` : "") +
         (problems.length ? `<br>⚠️ Some searches failed: ${esc(problems.slice(0, 3).join(" · "))}` : "");
     } finally { clearInterval(tick); go.disabled = false; $("#lStop").style.display = "none"; }
   };
