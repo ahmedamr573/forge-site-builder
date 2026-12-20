@@ -41,6 +41,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px}
 .toast.show{opacity:1}
 .modal{position:fixed;inset:0;background:#000b;display:none;align-items:flex-end;justify-content:center;z-index:50}
 .modal.open{display:flex}.modal .box{background:var(--panel);border:1px solid var(--line);border-radius:18px 18px 0 0;padding:18px;width:min(640px,100%);max-height:92vh;overflow:auto}
+.modal .box>.row:last-child{position:sticky;bottom:-18px;background:var(--panel);padding:12px 0 8px;margin-bottom:-8px;z-index:2}
 code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--panel2);padding:1px 5px;border-radius:5px}
 .thumb{height:150px;background:#fff;border-radius:10px;overflow:hidden;position:relative;margin:-2px 0 10px}
 .thumb iframe{width:1280px;height:800px;border:0;transform:scale(.27);transform-origin:0 0;pointer-events:none}
@@ -300,7 +301,20 @@ function applyEdits(html, text) {
   }
   return n ? html : null;
 }
+// Photos uploaded by hand are stored inside the page; swap them for short placeholders while the AI works.
+function stashImages(html) {
+  const map = []; const out = html.replace(/data:image\/[a-z+]+;base64,[A-Za-z0-9+/=]+/g, (m) => { map.push(m); return `forge-photo-${map.length - 1}.jpg`; });
+  return { out, restore: (h) => h && h.replace(/forge-photo-(\d+)\.jpg/g, (m, i) => map[i] || m) };
+}
 async function generate(args) {
+  if (args.currentHtml && args.currentHtml.includes("data:image/")) {
+    const st = stashImages(args.currentHtml);
+    const r = await generateRaw({ ...args, currentHtml: st.out });
+    return { ...r, html: st.restore(r.html) };
+  }
+  return generateRaw(args);
+}
+async function generateRaw(args) {
   const { currentHtml, onStatus } = args;
   if (!currentHtml) return generateOnce(args, true);
   // Quick path: ask only for the changed parts. Fall back to a full rewrite if they don't apply.
@@ -1051,16 +1065,76 @@ async function viewEditor(id) {
 
   app.innerHTML = topbar(`<span id="badge"></span><button class="primary small" id="pubBtn">Publish</button>`, "#/") + `<div class="wrap" style="padding-top:12px">
     <div class="row" style="margin-bottom:8px"><div class="grow"><b>${esc(p.name)}</b> <span class="muted" style="font-size:13px" id="viewing"></span></div>
-      <button class="small dev" data-w="100%">🖥</button><button class="small dev" data-w="390px">📱</button></div>
+      <button class="small" id="editBtn">✏️ Edit</button><button class="small dev" data-w="100%">🖥</button><button class="small dev" data-w="390px">📱</button></div>
+    <div id="editBar" class="card" style="display:none;margin:0 0 8px;padding:10px 12px;font-size:14px"><div class="row"><span class="grow">✏️ <b>Tap any text</b> to change it, <b>tap a picture</b> to replace it.</span></div>
+      <div class="row" style="margin-top:8px"><span class="muted grow" id="editCount">No changes yet</span><button class="small" id="editCancel">Cancel</button><button class="primary small" id="editSave" disabled>Save</button></div></div>
     <div class="frame" id="frameWrap"><iframe id="frame" sandbox="allow-scripts allow-forms allow-popups allow-modals"></iframe></div>
     <div class="tabs" style="margin-top:12px"><button data-t="build" class="on">Build</button><button data-t="history">History</button><button data-t="publish">Publish</button><button data-t="details">Details</button></div>
     <div id="pane"></div></div>`;
 
   const frame = $("#frame");
+  $("#editBtn").onclick = () => (edit ? stopEdit(false) : startEdit());
+  $("#editCancel").onclick = () => stopEdit(false);
+  $("#editSave").onclick = () => stopEdit(true);
   app.querySelectorAll(".dev").forEach((b) => b.onclick = () => $("#frameWrap").style.width = b.dataset.w);
   app.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => { tab = b.dataset.t; app.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b)); renderPane(); });
 
+  // ---- click-to-edit: number the editable parts of a clean copy, edit in the preview, apply to the copy ----
+  let edit = null; // { doc, changes }
+  const EDITABLE = "h1,h2,h3,h4,h5,h6,p,a,li,button,label,blockquote,figcaption,td,th,dt,dd,small,strong,em,span,img";
+  const EDIT_SCRIPT = `<script>(function(){var st=document.createElement("style");st.textContent="[data-fe]{cursor:pointer}[data-fe]:hover{outline:2px dashed #7c5cff;outline-offset:2px}[contenteditable=true]{outline:2px solid #7c5cff!important;outline-offset:2px;background:rgba(124,92,255,.08)}";document.head.appendChild(st);
+document.addEventListener("click",function(e){var el=e.target.closest&&e.target.closest("[data-fe]");var a=e.target.closest&&e.target.closest("a,button,form");if(a||el){e.preventDefault();e.stopPropagation()}if(!el)return;
+if(el.tagName==="IMG"){parent.postMessage({fe:"img",id:el.dataset.fe},"*");return}
+var inner=el.querySelector("[data-fe]");if(inner&&inner.tagName!=="IMG"&&inner.textContent.trim()===el.textContent.trim())el=inner;
+if(el.isContentEditable)return;el.contentEditable="true";el.focus();var before=el.innerHTML;
+el.addEventListener("blur",function f(){el.removeEventListener("blur",f);el.contentEditable="false";if(el.innerHTML!==before)parent.postMessage({fe:"text",id:el.dataset.fe,html:el.innerHTML},"*")})},true);
+document.addEventListener("submit",function(e){e.preventDefault()},true);
+addEventListener("message",function(e){if(e.data&&e.data.fe==="setimg"){var i=document.querySelector('[data-fe="'+e.data.id+'"]');if(i){i.src=e.data.src;i.removeAttribute("srcset")}}})})();<\/script>`;
+  async function startEdit() {
+    if (!viewing || ctrl) return toast(ctrl ? "Wait for the build to finish" : "Build the site first");
+    const doc = new DOMParser().parseFromString(await getVersion(p, viewing), "text/html");
+    let i = 0; doc.body.querySelectorAll(EDITABLE).forEach((el) => { if (el.tagName === "IMG" || el.textContent.trim()) el.setAttribute("data-fe", String(i++)); });
+    edit = { doc, changes: 0 };
+    const html = "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;
+    frame.srcdoc = finalize(html).replace(/<\/body>(?![\s\S]*<\/body>)/i, EDIT_SCRIPT + "</body>");
+    $("#editBar").style.display = ""; $("#editBtn").classList.add("primary"); updEdit();
+  }
+  function updEdit() { $("#editCount").textContent = edit.changes ? `${edit.changes} change${edit.changes === 1 ? "" : "s"}` : "No changes yet"; $("#editSave").disabled = !edit.changes; }
+  async function stopEdit(save) {
+    const e = edit; edit = null; $("#editBar").style.display = "none"; $("#editBtn").classList.remove("primary");
+    if (save && e?.changes) {
+      e.doc.querySelectorAll("[data-fe]").forEach((el) => el.removeAttribute("data-fe"));
+      const html = "<!DOCTYPE html>\n" + e.doc.documentElement.outerHTML;
+      try { const n = await addVersion(p, html, `Edited ${e.changes} item${e.changes === 1 ? "" : "s"} by hand`); toast(`v${n} saved`); await show(n); renderPane(); return; }
+      catch (err) { alert(err.message); }
+    }
+    await show(viewing);
+  }
+  window.addEventListener("message", async (ev) => {
+    if (!edit || ev.source !== frame.contentWindow || !ev.data?.fe) return;
+    const el = edit.doc.querySelector(`[data-fe="${ev.data.id}"]`); if (!el) return;
+    if (ev.data.fe === "text") {
+      // keep it to plain text and simple formatting
+      const tmp = document.createElement("div"); tmp.innerHTML = ev.data.html;
+      tmp.querySelectorAll("script,style,iframe,object").forEach((x) => x.remove());
+      tmp.querySelectorAll("*").forEach((x) => [...x.attributes].forEach((a) => { if (/^on/i.test(a.name) || a.name === "contenteditable") x.removeAttribute(a.name); }));
+      el.innerHTML = tmp.innerHTML; edit.changes++; updEdit();
+    } else if (ev.data.fe === "img") {
+      const pick = document.createElement("input"); pick.type = "file"; pick.accept = "image/*";
+      pick.onchange = async () => {
+        const f = pick.files[0]; if (!f) return;
+        try {
+          const src = "data:image/jpeg;base64," + await imageToB64(f, 1400);
+          el.setAttribute("src", src); el.removeAttribute("srcset"); el.removeAttribute("data-kw");
+          frame.contentWindow.postMessage({ fe: "setimg", id: ev.data.id, src }, "*");
+          edit.changes++; updEdit(); toast("Picture replaced");
+        } catch (err) { toast(err.message); }
+      };
+      pick.click();
+    }
+  });
   async function show(n) {
+    if (edit) { edit = null; $("#editBar").style.display = "none"; $("#editBtn").classList.remove("primary"); }
     viewing = n;
     $("#viewing").textContent = n ? `v${n}${n === p.publishedVersion ? " (live)" : ""}` : "";
     frame.srcdoc = n ? finalize(await getVersion(p, n)) : `<div style="font:16px system-ui;color:#888;display:grid;place-items:center;height:95vh">Your site will appear here.</div>`;
